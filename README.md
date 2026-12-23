@@ -1,0 +1,74 @@
+# Ó o Matheus Correndo — Foge do MatLouz 🦙🎶
+
+Jogo de terror 3D em primeira pessoa para navegador, feito com **React + TypeScript + Three.js + Vite**.
+Você está preso num labirinto andino escuro. Encontre os **6 Símbolos Peruanos** para destrancar a
+**Porta de Saída** antes que o **MatLouz** (com poncho, chullo e flauta de pã) te pegue.
+
+## Como rodar
+
+```bash
+npm install
+npm run dev      # abre http://localhost:5173
+npm run build    # build de produção em dist/
+```
+
+Não precisa configurar nenhum asset manualmente.
+
+## Modos
+
+- **Solo**: sozinho ou com 1 a 5 **bots aliados**, que exploram o mapa, coletam símbolos, fogem do MatLouz e revivem quem cair.
+- **Multiplayer cooperativo P2P (até 6)**: WebRTC via [PeerJS](https://peerjs.com/), usando o servidor de sinalização público e
+  gratuito (nada de servidor pago). Clique em **Criar sala**, copie o link `?sala=XXXX` e mande para os amigos.
+  O host controla o MatLouz e a partida. Quem cai vira espectador e pode ser **revivido** por um aliado que segure **E** perto dele.
+
+## Controles
+
+| Tecla | Ação |
+| --- | --- |
+| WASD / setas | andar |
+| Mouse | olhar (Pointer Lock: clique na tela) |
+| Shift | correr (gasta estamina) |
+| F | ligar/desligar lanterna (desligada, o MatLouz te vê de mais perto) |
+| E | coletar símbolo / segurar para reviver aliado |
+| M | mudo |
+
+## Mecânicas
+
+- **"Ó o Matheus correndo!"**: quando o MatLouz avista alguém, a tela pisca em vermelho, o coração acelera, ouve-se a flauta de pã distorcida e o alerta falado em pt-BR (SpeechSynthesis).
+- Ele patrulha, **ouve quem corre** e persegue quem vê primeiro ou está mais perto. Use curvas, salas e atalhos para despistar.
+- Cada símbolo coletado deixa o MatLouz mais rápido, com mais alcance de visão, a lanterna piscando mais e a neblina mais vermelha.
+  Com 5 símbolos (3 no Pesadelo) ele vira a **forma duende**. No 6º entra em **fúria máxima** e a Porta de Saída se abre.
+- Se ele te pegar: **jumpscare** com a foto, flash, tremor de câmera e guincho de flauta.
+- Dificuldades **Normal** e **Pesadelo**.
+- Áudio **100% procedural** (Web Audio API): drone, vento, batimentos, passos, melodia andina original de flauta de pã.
+
+## Modelos 3D do MatLouz
+
+As fotos de referência ficam em `referencias/` (e são servidas a partir de `public/refs/`):
+
+- `IMG_2053.PNG`: MatLouz peruano (poncho com lhamas, chullo, flauta de pã), a forma de perseguição.
+- `IMG_1970.JPG`: MatLouz duende (fantasia verde, gravata borboleta, suspensório, joinha), a forma de fúria e o jumpscare.
+
+Antes de `npm run dev` e `npm run build`, o script `scripts/generate-models.mjs` roda sozinho:
+
+- Se existir `MESHY_API_KEY` ou `TRIPO_API_KEY` (no ambiente ou num arquivo `.env`), ele envia as duas fotos para a API de
+  imagem-para-3D, espera e salva `public/models/matlouz-peruano.glb` e `public/models/matlouz-duende.glb`, que o jogo carrega com `GLTFLoader`.
+- Sem chave, ou se a API falhar, o jogo usa o **fallback em Three.js**: um personagem articulado (pernas, braços, cabeça)
+  com as duas fotos reais aplicadas como textura (rosto, poncho, gorro, camisa), e o jumpscare usa a foto `IMG_1970`.
+
+Para forçar a geração de novo: `npm run gerar-modelos`.
+
+## Estrutura
+
+```
+src/
+  App.tsx            menu, lobby, HUD, jumpscare, telas de resultado
+  game/Game.ts       cena, loop, IA do MatLouz, bots, regras, sincronização
+  game/maze.ts       labirinto procedural com seed (salas, atalhos, becos), colisão, BFS
+  game/character.ts  modelos do MatLouz (GLB ou fallback com fotos)
+  game/audio.ts      áudio procedural
+  game/net.ts        multiplayer P2P (PeerJS)
+  game/avatars.ts    bonecos dos outros jogadores/bots com lanterna e nome
+  game/textures.ts   texturas procedurais e recortes das fotos
+scripts/generate-models.mjs  geração automática dos .glb
+```
