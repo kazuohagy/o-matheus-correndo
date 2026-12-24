@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { cropTexture, hairTexture, loadImage, PHOTO_DUENDE, PHOTO_PERUANO, weaveTexture, type Crop } from './textures';
 
 export type FormName = 'peruano' | 'duende';
@@ -78,6 +79,8 @@ export async function loadCharacterAssets(): Promise<CharacterAssets> {
     if (res.ok && (res.headers.get('content-type') ?? '').includes('json')) {
       const manifest = (await res.json()) as { models?: Partial<Record<FormName, string>> };
       const loader = new GLTFLoader();
+      // o .glb vem comprimido com meshopt (geometria) e texturas WebP
+      loader.setMeshoptDecoder(MeshoptDecoder);
       for (const form of ['peruano', 'duende'] as FormName[]) {
         const url = manifest.models?.[form];
         if (!url) continue;
@@ -466,7 +469,13 @@ function buildFromGlb(src: { scene: THREE.Group; animations: THREE.AnimationClip
   model.position.sub(new THREE.Vector3(center.x, box2.min.y, center.z));
   model.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.isMesh) m.frustumCulled = false;
+    if (!m.isMesh) return;
+    m.frustumCulled = false;
+    // texturas nítidas mesmo vistas de lado
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+      const std = mat as THREE.MeshStandardMaterial;
+      for (const t of [std.map, std.normalMap]) if (t) t.anisotropy = 8;
+    }
   });
   const pivot = new THREE.Group();
   pivot.add(model);

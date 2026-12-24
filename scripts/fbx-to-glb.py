@@ -3,7 +3,7 @@ Converte as animações do Mixamo (FBX) do MatLouz num único .glb leve para o n
 
 Uso (Blender 4.4+):
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup \
-      -P scripts/fbx-to-glb.py -- <pasta_com_fbx> <saida.glb> [proporcao_decimate]
+      -P scripts/fbx-to-glb.py -- <pasta_com_fbx> <saida.glb> [proporcao_decimate] [textura_px] [qualidade_jpeg]
 
 Espera na pasta: Run.fbx, Slow Run*.fbx, Start Walking.fbx, Standing Jump*.fbx
 O primeiro (Run.fbx) fornece malha + esqueleto; dos outros só as animações são usadas.
@@ -12,7 +12,9 @@ import bpy, sys, os, glob
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 src_dir, out_path = argv[0], argv[1]
-ratio = float(argv[2]) if len(argv) > 2 else 0.03
+ratio = float(argv[2]) if len(argv) > 2 else 0.15
+tex_size = int(argv[3]) if len(argv) > 3 else 2048
+jpeg_q = int(argv[4]) if len(argv) > 4 else 92
 
 def find(pattern):
     hits = sorted(glob.glob(os.path.join(src_dir, pattern)), key=os.path.getmtime)
@@ -70,15 +72,16 @@ for o in bpy.context.view_layer.objects:
     o.select_set(o == main_mesh)
 dec = main_mesh.modifiers.new('Decimate', 'DECIMATE')
 dec.ratio = ratio
+dec.use_symmetry = False
 dec.use_collapse_triangulate = True
 bpy.ops.object.modifier_move_to_index(modifier='Decimate', index=0)
 bpy.ops.object.modifier_apply(modifier='Decimate')
 print(f'[fbx] faces depois: {len(main_mesh.data.polygons)}')
 
-# --- texturas menores (de 4096 para 1024)
+# --- texturas (4096 original -> tex_size)
 for im in bpy.data.images:
-    if im.size[0] > 1024:
-        im.scale(1024, 1024)
+    if im.size[0] > tex_size:
+        im.scale(tex_size, tex_size)
 
 # --- cada animação vira uma trilha NLA (o exportador gera um clipe por trilha)
 ad = main_arm.animation_data or main_arm.animation_data_create()
@@ -104,7 +107,7 @@ bpy.ops.export_scene.gltf(
     export_skins=True,
     export_apply=False,
     export_image_format='JPEG',
-    export_jpeg_quality=85,
+    export_jpeg_quality=jpeg_q,
     export_yup=True,
 )
 print('[fbx] exportado', out_path, os.path.getsize(out_path) // 1024, 'KB')

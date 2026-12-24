@@ -53,9 +53,11 @@ No menu e no lobby há o botão **🛡️ Modo Invencível**: o MatLouz continua
 (pulo ao começar a perseguição e comemoração quando pega alguém). O ritmo das pernas acompanha a velocidade dele.
 
 Ele foi gerado a partir dos FBX do Mixamo (`Run.fbx`, `Slow Run.fbx`, `Start Walking.fbx`,
-`Standing Jump Running To Run Forward.fbx`, cerca de 99 MB cada) pelo script `scripts/fbx-to-glb.py`, que roda no Blender:
-reduz a malha de 1,5 milhão para cerca de 45 mil triângulos, diminui as texturas para 1024 px
-e junta tudo num `.glb` de 3,3 MB. Para refazer com novos FBX na pasta Downloads:
+`Standing Jump Running To Run Forward.fbx`, cerca de 99 MB cada) pelo script `scripts/fbx-to-glb.py`, que roda no Blender e junta tudo num `.glb`,
+reduzindo a malha de 1,5 milhão para cerca de 300 mil triângulos e as texturas para 2048 px.
+Depois o [glTF-Transform](https://gltf-transform.dev/) comprime a geometria (meshopt) e as texturas (WebP),
+e o arquivo final fica com cerca de 3,9 MB. Reduzir mais a malha deforma o mapa de textura desse modelo gerado por IA
+(o rosto fica manchado), por isso a redução é moderada. Para refazer com novos FBX na pasta Downloads:
 
 ```bash
 npm run converter-fbx

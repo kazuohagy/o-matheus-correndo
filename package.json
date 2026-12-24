@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "gerar-modelos": "node scripts/generate-models.mjs --force",
-    "converter-fbx": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P scripts/fbx-to-glb.py -- ~/Downloads public/models/matlouz-peruano.glb 0.03"
+    "converter-fbx": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P scripts/fbx-to-glb.py -- ~/Downloads .cache/matlouz-raw.glb 0.20 2048 95 && gltf-transform optimize .cache/matlouz-raw.glb public/models/matlouz-peruano.glb --compress meshopt --texture-compress webp --texture-size 2048 --simplify false --join false --instance false --palette false --flatten false"
   },
   "type": "module",
   "dependencies": {
@@ -19,6 +19,7 @@
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@gltf-transform/cli": "^4.5.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.188.0",
