@@ -43,6 +43,13 @@ export default function App() {
   const [lastConfig, setLastConfig] = useState<Omit<GameConfig, 'seed'> | null>(null);
   const [gameKey, setGameKey] = useState(0);
   const [pendingCfg, setPendingCfg] = useState<GameConfig | null>(null);
+  const [invincible, setInvincible] = useState(() => localStorage.getItem('matlouz-invencivel') === '1');
+  // ref: o handler da rede é criado uma vez e precisa do valor atual
+  const invRef = useRef(invincible);
+  useEffect(() => {
+    invRef.current = invincible;
+    localStorage.setItem('matlouz-invencivel', invincible ? '1' : '0');
+  }, [invincible]);
 
   const netRef = useRef<Net | null>(null);
   const gameRef = useRef<Game | null>(null);
@@ -106,6 +113,7 @@ export default function App() {
       bots,
       localId: 'local',
       localName: name,
+      invincible,
       players: [{ id: 'local', name, color: COLORS[0] }],
     });
   };
@@ -133,6 +141,7 @@ export default function App() {
       bots: 0,
       localId: net.myId,
       localName: name,
+      invincible: invRef.current,
       players: info.players,
       net,
     });
@@ -270,6 +279,10 @@ export default function App() {
               </div>
             </div>
 
+            <button className={`toggle ${invincible ? 'on' : ''}`} onClick={() => setInvincible((v) => !v)}>
+              🛡️ Modo Invencível: <b>{invincible ? 'LIGADO' : 'desligado'}</b>
+              <span className="tiny"> {invincible ? '(o MatLouz não te pega)' : ''}</span>
+            </button>
             {ROOM_FROM_URL && (
               <button className="big danger" disabled={netBusy} onClick={() => joinRoom(ROOM_FROM_URL)}>
                 Entrar na sala {ROOM_FROM_URL}
@@ -363,6 +376,10 @@ export default function App() {
                 ))}
               </div>
             </div>
+            <button className={`toggle ${invincible ? 'on' : ''}`} onClick={() => setInvincible((v) => !v)}>
+              🛡️ Modo Invencível: <b>{invincible ? 'LIGADO' : 'desligado'}</b>
+              <span className="tiny"> {invincible ? '(o MatLouz não te pega)' : ''}</span>
+            </button>
             {isHost ? (
               <button className="big danger" onClick={hostStart}>
                 Começar partida
@@ -445,6 +462,7 @@ function Hud({ hud }: { hud: HudState }) {
         </div>
         <div className="timer">⏱ {fmtTime(hud.elapsed)}</div>
         {hud.doorOpen && <div className="door-open">🚪 PORTA DE SAÍDA ABERTA!</div>}
+        {hud.invincible && <div className="invincible">🛡️ INVENCÍVEL</div>}
       </div>
 
       <div className="hud-tr">

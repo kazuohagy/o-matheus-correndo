@@ -153,10 +153,12 @@ async function main() {
     return;
   }
   if (!meshy && !tripo) {
-    console.log(
-      '[modelos] Nenhuma chave MESHY_API_KEY/TRIPO_API_KEY encontrada -> usando o fallback em Three.js\n' +
-        '          com as fotos IMG_2053.PNG e IMG_1970.JPG como textura (o jogo roda normalmente).',
-    );
+    for (const j of JOBS)
+      console.log(
+        existing[j.key]
+          ? `[modelos] ${j.key}: usando ${j.out}`
+          : `[modelos] ${j.key}: sem .glb e sem MESHY_API_KEY/TRIPO_API_KEY -> fallback em Three.js com a foto ${j.photo}`,
+      );
     return;
   }
   for (const job of pending) {

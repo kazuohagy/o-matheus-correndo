@@ -32,6 +32,8 @@ Não precisa configurar nenhum asset manualmente.
 | E | coletar símbolo / segurar para reviver aliado |
 | M | mudo |
 
+No menu e no lobby há o botão **🛡️ Modo Invencível**: o MatLouz continua te perseguindo, mas quando encosta ele fica tonto e é empurrado para trás, sem te pegar. No multiplayer cada jogador escolhe o seu.
+
 ## Mecânicas
 
 - **"Ó o Matheus correndo!"**: quando o MatLouz avista alguém, a tela pisca em vermelho, o coração acelera, ouve-se a flauta de pã distorcida e o alerta falado em pt-BR (SpeechSynthesis).
@@ -43,6 +45,26 @@ Não precisa configurar nenhum asset manualmente.
 - Áudio **100% procedural** (Web Audio API): drone, vento, batimentos, passos, melodia andina original de flauta de pã.
 
 ## Modelos 3D do MatLouz
+
+### Modelo animado (Mixamo)
+
+`public/models/matlouz-peruano.glb` é o MatLouz peruano riggado no Mixamo, com 4 animações:
+`Run` (perseguição), `SlowRun` (patrulha), `StartWalking` (pose parada) e `Jump`
+(pulo ao começar a perseguição e comemoração quando pega alguém). O ritmo das pernas acompanha a velocidade dele.
+
+Ele foi gerado a partir dos FBX do Mixamo (`Run.fbx`, `Slow Run.fbx`, `Start Walking.fbx`,
+`Standing Jump Running To Run Forward.fbx`, cerca de 99 MB cada) pelo script `scripts/fbx-to-glb.py`, que roda no Blender:
+reduz a malha de 1,5 milhão para cerca de 45 mil triângulos, diminui as texturas para 1024 px
+e junta tudo num `.glb` de 3,3 MB. Para refazer com novos FBX na pasta Downloads:
+
+```bash
+npm run converter-fbx
+```
+
+O deslocamento embutido nas animações (root motion) é removido ao carregar, porque quem move o MatLouz é o jogo.
+A forma duende (fúria) continua sendo o modelo em Three.js com a foto.
+
+### Fotos e geração automática
 
 As fotos de referência ficam em `referencias/` (e são servidas a partir de `public/refs/`):
 

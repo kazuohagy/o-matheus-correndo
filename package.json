@@ -8,7 +8,8 @@
     "prebuild": "node scripts/generate-models.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "gerar-modelos": "node scripts/generate-models.mjs --force"
+    "gerar-modelos": "node scripts/generate-models.mjs --force",
+    "converter-fbx": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P scripts/fbx-to-glb.py -- ~/Downloads public/models/matlouz-peruano.glb 0.03"
   },
   "type": "module",
   "dependencies": {

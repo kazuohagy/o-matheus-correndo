@@ -18,6 +18,8 @@ export interface GameConfig {
   localName: string;
   players: LobbyPlayer[];
   net?: Net;
+  /** modo invencível: o MatLouz não consegue pegar o jogador local */
+  invincible?: boolean;
 }
 
 export interface HudPlayer {
@@ -45,6 +47,7 @@ export interface HudState {
   flashlight: boolean;
   message: string | null;
   paused: boolean;
+  invincible: boolean;
 }
 
 export interface GameCallbacks {
@@ -77,6 +80,7 @@ interface Actor {
   avatar?: PlayerAvatar;
   bot?: BotBrain;
   stamina: number;
+  invincible: boolean;
 }
 
 interface BotBrain {
@@ -525,6 +529,7 @@ export class Game {
         revive: 0,
         speed: 0,
         stamina: 1,
+        invincible: isLocal && !!this.cfg.invincible,
       };
       // olha para o corredor mais aberto
       a.yaw = this.bestYaw(this.world.data.spawn);
@@ -684,6 +689,7 @@ export class Game {
         a.flash = p.flash;
         a.running = p.running;
         a.interact = p.interact;
+        a.invincible = !!p.inv;
       } else if (msg.t === 'collect') {
         this.collect(msg.id, from);
       } else if (msg.t === 'lobbyReturn') {
@@ -802,7 +808,7 @@ export class Game {
       if (this.cfg.mode === 'host') this.cfg.net.broadcast({ t: 'snap', s: this.makeSnapshot() });
       else if (this.cfg.mode === 'client') {
         const l = this.local;
-        const p: PoseMsg = { x: r2(l.x), z: r2(l.z), yaw: r2(l.yaw), pitch: r2(l.pitch), flash: l.flash, running: l.running, interact: this.interactHeld };
+        const p: PoseMsg = { x: r2(l.x), z: r2(l.z), yaw: r2(l.yaw), pitch: r2(l.pitch), flash: l.flash, running: l.running, interact: this.interactHeld, inv: l.invincible };
         this.cfg.net.send({ t: 'pose', p });
       }
     }
@@ -1193,6 +1199,25 @@ export class Game {
       if (a.status !== 0) continue;
       // pego!
       if (this.grace <= 0 && m.state !== 'celebrate' && Math.hypot(a.x - m.x, a.z - m.z) < 1.05) {
+        if (a.invincible) {
+          // invencível: o MatLouz bate e fica atordoado, empurrado para trás
+          const dx = m.x - a.x;
+          const dz = m.z - a.z;
+          const d = Math.hypot(dx, dz) || 1;
+          m.x += (dx / d) * 1.2;
+          m.z += (dz / d) * 1.2;
+          this.world.collide(m, 0.42);
+          m.state = 'celebrate';
+          m.timer = 2;
+          m.path = [];
+          m.chasing = false;
+          if (a.isLocal) {
+            this.shake = 0.5;
+            this.audio.chaseSting();
+            this.showMessage('🛡️ INVENCÍVEL! O MatLouz bateu em você e ficou tonto!', 2.5);
+          }
+          continue;
+        }
         a.status = 1;
         a.revive = 0;
         m.state = 'celebrate';
@@ -1344,6 +1369,7 @@ export class Game {
     this.mat.root.position.set(m.x, 0, m.z);
     this.mat.root.rotation.y = m.yaw;
     this.mat.setForm(m.form === 1 ? 'duende' : 'peruano');
+    for (const rig of Object.values(this.mat.rigs)) rig.celebrate = m.celebrate;
     this.mat.update(dt, m.speed, m.chasing, fury, this.time);
     if (m.celebrate) {
       // comemora com joinha
@@ -1490,6 +1516,7 @@ export class Game {
       flashlight: l.flash,
       message: this.message?.text ?? (this.grace > 0 && this.isAuthority() ? `O MatLouz acorda em ${Math.ceil(this.grace)}...` : null),
       paused,
+      invincible: l.invincible,
     });
   }
 

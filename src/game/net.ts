@@ -34,6 +34,8 @@ export interface PoseMsg {
   flash: boolean;
   running: boolean;
   interact: boolean;
+  /** jogador está no modo invencível */
+  inv?: boolean;
 }
 
 /** estado autoritativo enviado pelo host ~15x/s */

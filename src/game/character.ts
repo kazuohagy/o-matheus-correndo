@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { cropTexture, hairTexture, loadImage, PHOTO_DUENDE, PHOTO_PERUANO, weaveTexture, type Crop } from './textures';
 
 export type FormName = 'peruano' | 'duende';
@@ -36,7 +37,9 @@ export interface Rig {
   eyes: THREE.Mesh[];
   eyeMat: THREE.MeshBasicMaterial;
   isGlb: boolean;
-  mixer?: THREE.AnimationMixer;
+  anim?: GlbAnimator;
+  /** comemorando depois de pegar alguém (o modelo animado pula) */
+  celebrate?: boolean;
   form: FormName;
 }
 
@@ -80,7 +83,7 @@ export async function loadCharacterAssets(): Promise<CharacterAssets> {
         if (!url) continue;
         try {
           const gltf = await loader.loadAsync(url);
-          glb[form] = { scene: gltf.scene, animations: gltf.animations };
+          glb[form] = { scene: gltf.scene, animations: gltf.animations.map(stripRootMotion) };
         } catch (err) {
           console.warn('[MatLouz] falha ao carregar', url, '-> fallback com fotos', err);
         }
@@ -344,14 +347,120 @@ export function buildDuende(a: CharacterAssets): Rig {
   };
 }
 
+/**
+ * Animações do Mixamo vêm com deslocamento do quadril (o personagem anda sozinho).
+ * Como o jogo move o MatLouz, travamos o eixo horizontal que mais se desloca (e o outro horizontal),
+ * mantendo só o sobe-e-desce do quadril.
+ */
+function stripRootMotion(clip: THREE.AnimationClip): THREE.AnimationClip {
+  for (const track of clip.tracks) {
+    if (!/hips\.position$/i.test(track.name)) continue;
+    const v = track.values;
+    const n = v.length / 3;
+    if (n < 2) continue;
+    const drift = [0, 1, 2].map((k) => Math.abs(v[(n - 1) * 3 + k] - v[k]));
+    const mean = [0, 1, 2].map((k) => {
+      let sum = 0;
+      for (let i = 0; i < n; i++) sum += Math.abs(v[i * 3 + k]);
+      return sum / n;
+    });
+    const fwd = drift.indexOf(Math.max(...drift));
+    // eixo vertical: o de maior valor médio entre os que sobraram
+    const others = [0, 1, 2].filter((k) => k !== fwd);
+    const up = mean[others[0]] >= mean[others[1]] ? others[0] : others[1];
+    const side = others.find((k) => k !== up)!;
+    for (const k of [fwd, side]) {
+      const first = v[k];
+      for (let i = 0; i < n; i++) v[i * 3 + k] = first;
+    }
+  }
+  return clip;
+}
+
+type AnimState = 'idle' | 'walk' | 'run' | 'jump' | 'celebrate';
+
+/** escolhe a animação do modelo riggado conforme o estado do MatLouz */
+export class GlbAnimator {
+  mixer: THREE.AnimationMixer;
+  private actions = new Map<string, THREE.AnimationAction>();
+  private state: AnimState | null = null;
+  private current: THREE.AnimationAction | null = null;
+  private wasChasing = false;
+  private jumpLeft = 0;
+
+  constructor(root: THREE.Object3D, clips: THREE.AnimationClip[]) {
+    this.mixer = new THREE.AnimationMixer(root);
+    for (const clip of clips) this.actions.set(clip.name.toLowerCase(), this.mixer.clipAction(clip));
+  }
+
+  private get(...names: string[]) {
+    for (const n of names) {
+      const a = this.actions.get(n.toLowerCase());
+      if (a) return a;
+    }
+    return this.actions.values().next().value ?? null;
+  }
+
+  private play(state: AnimState, action: THREE.AnimationAction | null, once = false) {
+    if (!action) return;
+    this.state = state;
+    action.reset();
+    action.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
+    action.clampWhenFinished = once;
+    action.enabled = true;
+    action.setEffectiveWeight(1);
+    if (this.current && this.current !== action) action.crossFadeFrom(this.current, 0.25, false);
+    action.play();
+    this.current = action;
+  }
+
+  update(dt: number, speed: number, chasing: boolean, celebrate: boolean) {
+    const jumpAction = this.get('Jump');
+    let want: AnimState;
+    if (celebrate) want = 'celebrate';
+    else if (chasing && !this.wasChasing && jumpAction) {
+      // começou a perseguição: pulo e arranque
+      want = 'jump';
+      this.jumpLeft = Math.min(jumpAction.getClip().duration, 1.4);
+    } else if (this.jumpLeft > 0 && chasing) want = 'jump';
+    else if (speed < 0.3) want = 'idle';
+    else if (chasing || speed > 3.6) want = 'run';
+    else want = 'walk';
+    this.wasChasing = chasing;
+    this.jumpLeft = Math.max(0, this.jumpLeft - dt);
+
+    if (want !== this.state) {
+      if (want === 'jump') this.play('jump', jumpAction, true);
+      else if (want === 'celebrate') this.play('celebrate', jumpAction);
+      else if (want === 'run') this.play('run', this.get('Run'));
+      else if (want === 'walk') this.play('walk', this.get('SlowRun', 'Run'));
+      else this.play('idle', this.get('StartWalking', 'SlowRun'));
+    }
+    const a = this.current;
+    if (a) {
+      // ritmo das pernas acompanha a velocidade real
+      if (this.state === 'run') a.timeScale = THREE.MathUtils.clamp(speed / 5, 0.75, 1.5);
+      else if (this.state === 'walk') a.timeScale = THREE.MathUtils.clamp(speed / 2.6, 0.55, 1.4);
+      else if (this.state === 'idle') {
+        // pose de pé: primeiros quadros do "Start Walking"
+        a.time = 0;
+        a.timeScale = 0;
+      } else a.timeScale = 1;
+    }
+    this.mixer.update(dt);
+  }
+}
+
 function buildFromGlb(src: { scene: THREE.Group; animations: THREE.AnimationClip[] }, form: FormName): Rig {
   const group = new THREE.Group();
-  const model = src.scene.clone(true);
+  const model = cloneSkinned(src.scene) as THREE.Group;
+  model.updateMatrixWorld(true);
   // normaliza para ~2m de altura, pés no chão
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   const s = 2.05 / Math.max(size.y, 0.001);
-  model.scale.setScalar(s);
+  model.scale.multiplyScalar(s);
+  model.updateMatrixWorld(true);
   const box2 = new THREE.Box3().setFromObject(model);
   const center = box2.getCenter(new THREE.Vector3());
   model.position.sub(new THREE.Vector3(center.x, box2.min.y, center.z));
@@ -362,20 +471,11 @@ function buildFromGlb(src: { scene: THREE.Group; animations: THREE.AnimationClip
   const pivot = new THREE.Group();
   pivot.add(model);
   group.add(pivot);
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff1a00, transparent: true, opacity: 0 });
-  const eyes = [-0.09, 0.09].map((x) => {
-    const e = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), eyeMat);
-    e.position.set(x, 1.82, 0.27);
-    group.add(e);
-    return e;
-  });
+  // olhos vermelhos ficam só no modelo com foto; aqui o brilho vem da luz que segue o MatLouz
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff1a00, transparent: true, opacity: 0, visible: false });
   const dummy = () => new THREE.Object3D();
-  let mixer: THREE.AnimationMixer | undefined;
-  if (src.animations.length) {
-    mixer = new THREE.AnimationMixer(model);
-    mixer.clipAction(src.animations[0]).play();
-  }
-  return { group, legL: dummy(), legR: dummy(), armL: dummy(), armR: dummy(), head: pivot, eyes, eyeMat, isGlb: true, mixer, form };
+  const anim = src.animations.length ? new GlbAnimator(model, src.animations) : undefined;
+  return { group, legL: dummy(), legR: dummy(), armL: dummy(), armR: dummy(), head: pivot, eyes: [], eyeMat, isGlb: true, anim, form };
 }
 
 export function buildRig(a: CharacterAssets, form: FormName): Rig {
@@ -428,10 +528,12 @@ export function animateRig(rig: Rig, dt: number, speed: number, chasing: boolean
   const s = Math.sin(phase);
   rig.eyeMat.opacity = Math.min(1, (chasing ? 0.6 : 0.15) + fury * 0.08) * (0.75 + 0.25 * Math.sin(time * 9));
   if (rig.isGlb) {
-    rig.mixer?.update(dt * (0.5 + amp));
-    rig.head.position.y = Math.abs(s) * 0.12 * amp;
-    rig.head.rotation.z = s * 0.08 * amp;
-    rig.head.rotation.x = chasing ? 0.15 : 0;
+    if (rig.anim) rig.anim.update(dt, speed, chasing, !!rig.celebrate);
+    else {
+      // .glb sem animação: balanço simples
+      rig.head.position.y = Math.abs(s) * 0.12 * amp;
+      rig.head.rotation.z = s * 0.08 * amp;
+    }
     return;
   }
   rig.legL.rotation.x = s * 0.7 * amp;

@@ -592,3 +592,18 @@ input {
   width: auto;
   padding: 12px 24px;
 }
+
+button.toggle {
+  width: 100%;
+  text-align: center;
+}
+button.toggle.on {
+  background: #1d4a2a;
+  border-color: #6fe08a;
+  box-shadow: 0 0 12px rgba(111, 224, 138, 0.35);
+}
+.invincible {
+  color: #8dff9f;
+  font-weight: 800;
+  text-shadow: 0 0 8px #2f9a45, 1px 1px 2px #000;
+}
