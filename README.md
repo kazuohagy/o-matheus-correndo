@@ -44,6 +44,25 @@ No menu e no lobby há o botão **🛡️ Modo Invencível**: o MatLouz continua
 - Dificuldades **Normal** e **Pesadelo**.
 - Áudio **100% procedural** (Web Audio API): drone, vento, batimentos, passos, melodia andina original de flauta de pã.
 
+## Gráficos
+
+No menu há **Gráficos: Alto / Baixo** (fica salvo no navegador).
+
+| | Alto | Baixo |
+| --- | --- | --- |
+| Texturas PBR fotográficas (cor, relevo, oclusão, rugosidade) | ✅ | ✅ |
+| Vigas, rodapés, batentes, objetos, teias, mantas, poças, velas | ✅ | ✅ |
+| Luz real das velas próximas | 4 | 2 |
+| Sombras da lanterna | ✅ | ❌ |
+| Oclusão ambiente (SSAO) | ✅ | ❌ |
+| Neblina volumétrica no feixe da lanterna | 28 passos | 12 passos |
+| Bloom, granulação, vinheta, aberração cromática, correção de cor | ✅ | ✅ |
+| Antialiasing (SMAA) | ✅ | ❌ |
+
+Texturas e objetos vêm do [Poly Haven](https://polyhaven.com) (CC0, domínio público); a lista está em
+[public/assets/CREDITS.md](public/assets/CREDITS.md). Para baixar e converter de novo: `node scripts/download-assets.mjs`.
+O pós-processamento fica em `src/game/postfx.ts` e o cenário em `src/game/environment.ts`.
+
 ## Modelos 3D do MatLouz
 
 ### Modelo animado (Mixamo)

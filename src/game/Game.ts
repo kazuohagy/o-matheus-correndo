@@ -4,7 +4,9 @@ import { PlayerAvatar } from './avatars';
 import { buildRig, MatLouzAvatar, animateRig, type CharacterAssets, type Rig } from './character';
 import { generateMaze, MazeWorld, mulberry32, TILE, WALL_H, type Tile } from './maze';
 import type { Difficulty, GameResultMsg, LobbyPlayer, Net, NetMsg, PoseMsg, Snapshot } from './net';
-import { andeanDecals, ceilingTexture, floorTexture, glowSprite, wallTexture } from './textures';
+import { glowSprite } from './textures';
+import { buildEnvironment, type BuiltEnvironment, type EnvAssets, type Quality } from './environment';
+import { PostFX } from './postfx';
 
 export type Mode = 'solo' | 'host' | 'client';
 export type Status = 0 | 1 | 2; // vivo, caído, escapou
@@ -20,6 +22,8 @@ export interface GameConfig {
   net?: Net;
   /** modo invencível: o MatLouz não consegue pegar o jogador local */
   invincible?: boolean;
+  /** qualidade gráfica: alto (sombras, GTAO, MSAA) ou baixo */
+  quality?: Quality;
 }
 
 export interface HudPlayer {
@@ -187,9 +191,20 @@ export class Game {
   private grace: number;
   private ticker: Worker | null = null;
   private lastTick = performance.now();
+  private env: EnvAssets;
+  private quality: Quality;
+  private post: PostFX;
+  private built!: BuiltEnvironment;
+  private candleLights: THREE.PointLight[] = [];
+  private candleT = 0;
+  private tmpA = new THREE.Vector3();
+  private tmpB = new THREE.Vector3();
 
-  constructor(container: HTMLElement, assets: CharacterAssets, cfg: GameConfig, cb: GameCallbacks) {
+  constructor(container: HTMLElement, assets: CharacterAssets, env: EnvAssets, cfg: GameConfig, cb: GameCallbacks) {
     this.container = container;
+    this.env = env;
+    this.quality = cfg.quality ?? 'alto';
+    const high = this.quality === 'alto';
     this.cfg = cfg;
     this.cb = cb;
     this.assets = assets;
@@ -197,8 +212,11 @@ export class Game {
     this.world = new MazeWorld(generateMaze(cfg.seed));
     this.grace = cfg.difficulty === 'pesadelo' ? 4 : 7;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    // o antialias fica no render target do pós-processamento (MSAA)
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(high ? Math.min(window.devicePixelRatio, 1.25) : 1);
+    this.renderer.shadowMap.enabled = high;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -209,7 +227,7 @@ export class Game {
     this.fog = new THREE.FogExp2(fogColor.getHex(), cfg.difficulty === 'pesadelo' ? 0.085 : 0.07);
     this.scene.fog = this.fog;
     this.scene.background = fogColor.clone();
-    this.scene.add(new THREE.HemisphereLight(0x6a5a60, 0x1a1410, 0.55));
+    this.scene.add(new THREE.HemisphereLight(0x5a5060, 0x140f0c, 0.32));
     this.scene.add(this.camera);
 
     // lanterna do jogador
@@ -218,7 +236,22 @@ export class Game {
     this.camera.add(this.flashlight);
     this.camera.add(this.flashlight.target);
     this.flashlight.target.position.set(0, -0.1, -5);
-    // lanternas dos outros (pool fixo para não recompilar shaders)
+    if (high) {
+      // sombras da lanterna: a silhueta do MatLouz e das coisas nas paredes
+      this.flashlight.castShadow = true;
+      this.flashlight.shadow.mapSize.set(2048, 2048);
+      this.flashlight.shadow.camera.near = 0.2;
+      this.flashlight.shadow.camera.far = 30;
+      this.flashlight.shadow.bias = -0.0004;
+      this.flashlight.shadow.normalBias = 0.03;
+      this.flashlight.shadow.radius = 2;
+    }
+    // luz real das velas mais próximas (pool fixo)
+    for (let i = 0; i < (high ? 4 : 2); i++) {
+      const l = new THREE.PointLight(0xff9a40, 0, 7, 2);
+      this.candleLights.push(l);
+      this.scene.add(l);
+    }    // lanternas dos outros (pool fixo para não recompilar shaders)
     for (let i = 0; i < 5; i++) {
       const s = new THREE.SpotLight(0xfff0d0, 0, 22, 0.5, 0.5, 1);
       this.spotPool.push(s);
@@ -233,6 +266,9 @@ export class Game {
     this.buildLevel();
     this.mat = new MatLouzAvatar(assets);
     this.scene.add(this.mat.root);
+    this.mat.root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.castShadow = high;
+    });
     const ms = this.world.center(this.world.data.matSpawn);
     Object.assign(this.matS, { x: ms.x, z: ms.z, tx: ms.x, tz: ms.z });
     this.matGlow.position.set(ms.x, 1.8, ms.z);
@@ -243,6 +279,14 @@ export class Game {
     this.camera.add(this.jumpRig.group);
 
     this.spawnActors();
+    for (const a of this.actors.values())
+      a.avatar?.root.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh && o !== a.avatar!.beam) o.castShadow = high;
+      });
+
+    const w0 = container.clientWidth || window.innerWidth;
+    const h0 = container.clientHeight || window.innerHeight;
+    this.post = new PostFX(this.renderer, this.scene, this.camera, this.quality, w0, h0);
 
     if (cfg.net) this.unsub = cfg.net.on((from, msg) => this.onNet(from, msg));
 
@@ -287,95 +331,14 @@ export class Game {
 
   // ---------------------------------------------------------------- cenário
   private buildLevel() {
-    const { size, grid } = this.world.data;
-    const wallTex = wallTexture();
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95 });
-    let count = 0;
-    for (let i = 0; i < grid.length; i++) if (grid[i] === 1) count++;
-    const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE, WALL_H, TILE), wallMat, count);
-    const m = new THREE.Matrix4();
-    let k = 0;
-    for (let z = 0; z < size; z++)
-      for (let x = 0; x < size; x++)
-        if (grid[z * size + x] === 1) {
-          m.makeTranslation((x + 0.5) * TILE, WALL_H / 2, (z + 0.5) * TILE);
-          walls.setMatrixAt(k++, m);
-        }
-    this.scene.add(walls);
-
-    const span = size * TILE;
-    const ft = floorTexture();
-    ft.repeat.set(size, size);
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(span + 40, span + 40),
-      new THREE.MeshStandardMaterial({ map: ft, roughness: 0.9 }),
-    );
-    ft.repeat.set((span + 40) / TILE, (span + 40) / TILE);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(span / 2, 0, span / 2);
-    this.scene.add(floor);
-    const ct = ceilingTexture();
-    ct.repeat.set(size, size);
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(span, span), new THREE.MeshStandardMaterial({ map: ct, roughness: 1 }));
-    ceil.rotation.x = Math.PI / 2;
-    ceil.position.set(span / 2, WALL_H, span / 2);
-    this.scene.add(ceil);
-
-    // desenhos andinos estranhos nas paredes
-    const decals = andeanDecals();
-    const decalMats = decals.map(
-      (t) =>
-        new THREE.MeshStandardMaterial({
-          map: t,
-          transparent: true,
-          roughness: 1,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          depthWrite: false,
-        }),
-    );
-    const plane = new THREE.PlaneGeometry(1.4, 1.4);
-    const dirs: [number, number, number][] = [
-      [1, 0, Math.PI / 2],
-      [-1, 0, -Math.PI / 2],
-      [0, 1, 0],
-      [0, -1, Math.PI],
-    ];
-    let placed = 0;
-    for (let tries = 0; tries < 2000 && placed < 55; tries++) {
-      const x = 1 + Math.floor(this.rnd() * (size - 2));
-      const z = 1 + Math.floor(this.rnd() * (size - 2));
-      if (grid[z * size + x] !== 1) continue;
-      const [dx, dz, rot] = dirs[Math.floor(this.rnd() * 4)];
-      const nx = x + dx;
-      const nz = z + dz;
-      if (nx < 0 || nz < 0 || nx >= size || nz >= size || grid[nz * size + nx] !== 0) continue;
-      const d = new THREE.Mesh(plane, decalMats[Math.floor(this.rnd() * decalMats.length)]);
-      d.position.set((x + 0.5 + dx * 0.502) * TILE, 1.2 + this.rnd() * 1.1, (z + 0.5 + dz * 0.502) * TILE);
-      d.rotation.y = rot;
-      d.rotation.z = (this.rnd() - 0.5) * 0.3;
-      d.scale.setScalar(0.7 + this.rnd() * 0.7);
-      this.scene.add(d);
-      placed++;
-    }
-
-    // velas tremeluzentes (só emissivas, sem luz real) nas salas
-    const candleMat = new THREE.MeshBasicMaterial({ color: 0xffb347 });
-    for (let i = 0; i < 25; i++) {
-      const t = this.world.randomFloor(this.rnd);
-      const c = this.world.center(t);
-      const candle = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.25, 6), new THREE.MeshStandardMaterial({ color: 0xe8e0c8 }));
-      body.position.y = 0.125;
-      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 4), candleMat);
-      flame.position.y = 0.29;
-      const glow = glowSprite('rgba(255,170,60,1)');
-      glow.scale.setScalar(0.6);
-      glow.position.y = 0.29;
-      candle.add(body, flame, glow);
-      candle.position.set(c.x + (this.rnd() - 0.5) * 2, 0, c.z + (this.rnd() - 0.5) * 2);
-      this.scene.add(candle);
-    }
+    const d = this.world.data;
+    // cenário realista: materiais PBR, vigas, rodapés, batentes, objetos, teias, mantas, poças e velas
+    this.built = buildEnvironment(this.scene, this.world, this.env, this.rnd, this.quality, [
+      ...d.symbols,
+      d.door.inner,
+      d.spawn,
+    ]);
+    this.world.props = this.built.props;
 
     // símbolos peruanos
     this.world.data.symbols.forEach((tile, id) => {
@@ -393,7 +356,7 @@ export class Game {
     const bx = (dc.x + ic.x) / 2;
     const bz = (dc.z + ic.z) / 2;
     const rotY = dir[0] !== 0 ? Math.PI / 2 : 0;
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x3b2414, roughness: 0.8 });
+    const frameMat = new THREE.MeshStandardMaterial({ map: this.env.tex.wood.diff, normalMap: this.env.tex.wood.nor, color: 0x6b4a34, roughness: 0.8 });
     const frame = new THREE.Group();
     const postGeo = new THREE.BoxGeometry(0.3, WALL_H, 0.5);
     for (const sx of [-1, 1]) {
@@ -406,7 +369,13 @@ export class Game {
     frame.add(lintel);
     this.doorPanel = new THREE.Mesh(
       new THREE.BoxGeometry(TILE - 0.3, WALL_H - 0.3, 0.2),
-      new THREE.MeshStandardMaterial({ map: wallTex, color: 0x8a5a3a, roughness: 0.7, emissive: 0x220000 }),
+      new THREE.MeshStandardMaterial({
+        map: this.env.tex.wood.diff,
+        normalMap: this.env.tex.wood.nor,
+        color: 0x9a6a4a,
+        roughness: 0.75,
+        emissive: 0x220000,
+      }),
     );
     this.doorPanel.position.y = (WALL_H - 0.3) / 2;
     frame.add(this.doorPanel);
@@ -611,6 +580,7 @@ export class Game {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h);
+    this.post?.setSize(w, h, this.renderer.getPixelRatio());
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   };
@@ -764,13 +734,13 @@ export class Game {
     this.last = now;
     this.lastTick = now;
     if (this.paused) {
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame(dt);
       this.pushHud(dt, true);
       return;
     }
     this.time += dt;
     this.step(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame(dt);
   };
 
   private step(dt: number) {
@@ -815,6 +785,42 @@ export class Game {
     this.pushHud(dt, false);
   }
 
+  /** renderiza com pós-processamento; atualiza velas e neblina volumétrica */
+  private renderFrame(dt: number) {
+    this.built.update(dt, this.time, this.camera.position);
+    // a cada 0,4s, as luzes de vela vão para as velas mais próximas
+    this.candleT -= dt;
+    if (this.candleT <= 0) {
+      this.candleT = 0.4;
+      const cam = this.camera.position;
+      const near = [...this.built.candles].sort((p, q) => p.distanceToSquared(cam) - q.distanceToSquared(cam));
+      this.candleLights.forEach((l, i) => {
+        const c = near[i];
+        if (c) l.position.copy(c);
+        l.userData.on = !!c && c.distanceTo(cam) < 22;
+      });
+    }
+    this.candleLights.forEach((l, i) => {
+      const flick = 0.75 + Math.sin(this.time * 11 + i * 3) * 0.12 + Math.sin(this.time * 27 + i) * 0.08 + Math.random() * 0.05;
+      l.intensity = l.userData.on ? 2.2 * flick : 0;
+    });
+    this.flashlight.getWorldPosition(this.tmpA);
+    this.flashlight.target.getWorldPosition(this.tmpB);
+    this.tmpB.sub(this.tmpA).normalize();
+    const m = this.matS;
+    const ref = this.viewActor();
+    const dist = Math.hypot(m.x - ref.x, m.z - ref.z);
+    this.post.render(dt, {
+      time: this.time,
+      flashOn: this.flashlight.intensity > 0,
+      flashIntensity: Math.min(1.2, this.flashlight.intensity / 14),
+      lightPos: this.tmpA,
+      lightDir: this.tmpB,
+      danger: Math.max(m.chasing ? 0.6 : 0, Math.max(0, 1 - dist / 14)) * (this.local.status === 0 ? 1 : 0.4),
+      fury: this.collectedCount(),
+    });
+  }
+
   private interpActor(a: Actor, dt: number) {
     const k = 1 - Math.exp(-dt * 12);
     const px = a.x;
@@ -856,6 +862,7 @@ export class Game {
       l.z += wz * speed * dt;
     }
     this.world.collide(l, PLAYER_R);
+    this.world.collideProps(l, PLAYER_R);
     l.speed = speed;
     l.tx = l.x;
     l.tz = l.z;
@@ -1173,6 +1180,7 @@ export class Game {
       b.yaw = lerpAngle(b.yaw, Math.atan2(-mx, -mz), 1 - Math.exp(-dt * 8));
     }
     this.world.collide(b, PLAYER_R);
+    this.world.collideProps(b, PLAYER_R);
     b.speed = Math.hypot(b.x - px, b.z - pz) / dt;
     b.tx = b.x;
     b.tz = b.z;
@@ -1537,6 +1545,7 @@ export class Game {
     document.removeEventListener('pointerlockchange', this.onLock);
     if (document.pointerLockElement) document.exitPointerLock();
     this.audio.dispose();
+    this.post.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       mesh.geometry?.dispose?.();

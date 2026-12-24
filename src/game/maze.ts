@@ -195,6 +195,8 @@ export class MazeWorld {
   readonly data: MazeData;
   readonly size: number;
   doorOpen = false;
+  /** objetos do cenário (caixotes, barris...) que bloqueiam jogadores e bots */
+  props: { x: number; z: number; r: number }[] = [];
 
   constructor(data: MazeData) {
     this.data = data;
@@ -250,6 +252,20 @@ export class MazeWorld {
             }
           }
         }
+    }
+  }
+
+  collideProps(pos: { x: number; z: number }, r: number) {
+    for (const p of this.props) {
+      const dx = pos.x - p.x;
+      const dz = pos.z - p.z;
+      const min = r + p.r;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < min * min && d2 > 1e-6) {
+        const d = Math.sqrt(d2);
+        pos.x = p.x + (dx / d) * min;
+        pos.z = p.z + (dz / d) * min;
+      }
     }
   }
 

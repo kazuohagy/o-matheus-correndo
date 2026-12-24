@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadCharacterAssets, type CharacterAssets } from './game/character';
 import { Game, type GameConfig, type HudState } from './game/Game';
+import { loadEnvAssets, type EnvAssets, type Quality } from './game/environment';
 import { COLORS, Net, type Difficulty, type GameResultMsg, type LobbyPlayer, type NetMsg, type StartInfo } from './game/net';
 import { PHOTO_DUENDE, PHOTO_PERUANO } from './game/textures';
 
@@ -43,6 +44,14 @@ export default function App() {
   const [lastConfig, setLastConfig] = useState<Omit<GameConfig, 'seed'> | null>(null);
   const [gameKey, setGameKey] = useState(0);
   const [pendingCfg, setPendingCfg] = useState<GameConfig | null>(null);
+  const [envAssets, setEnvAssets] = useState<EnvAssets | null>(null);
+  const [loadProgress, setLoadProgress] = useState(0);
+  const [quality, setQuality] = useState<Quality>(() => (localStorage.getItem('matlouz-graficos') === 'baixo' ? 'baixo' : 'alto'));
+  const qualityRef = useRef(quality);
+  useEffect(() => {
+    qualityRef.current = quality;
+    localStorage.setItem('matlouz-graficos', quality);
+  }, [quality]);
   const [invincible, setInvincible] = useState(() => localStorage.getItem('matlouz-invencivel') === '1');
   // ref: o handler da rede é criado uma vez e precisa do valor atual
   const invRef = useRef(invincible);
@@ -56,9 +65,10 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    loadCharacterAssets()
-      .then((a) => {
+    Promise.all([loadCharacterAssets(), loadEnvAssets((p) => setLoadProgress(p))])
+      .then(([a, env]) => {
         setAssets(a);
+        setEnvAssets(env);
         setScreen('menu');
       })
       .catch((e: Error) => setLoadError(e.message));
@@ -79,8 +89,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (screen !== 'playing' || !pendingCfg || !assets || !mountRef.current) return;
-    const game = new Game(mountRef.current, assets, pendingCfg, {
+    if (screen !== 'playing' || !pendingCfg || !assets || !envAssets || !mountRef.current) return;
+    const game = new Game(mountRef.current, assets, envAssets, pendingCfg, {
       onHud: setHud,
       onJumpscare: () => setJumpscare((j) => j + 1),
       onEnd: (r) => {
@@ -114,6 +124,7 @@ export default function App() {
       localId: 'local',
       localName: name,
       invincible,
+      quality,
       players: [{ id: 'local', name, color: COLORS[0] }],
     });
   };
@@ -142,6 +153,7 @@ export default function App() {
       localId: net.myId,
       localName: name,
       invincible: invRef.current,
+      quality: qualityRef.current,
       players: info.players,
       net,
     });
@@ -242,7 +254,7 @@ export default function App() {
     return (
       <div className="screen center">
         <h1 className="title glitch">Ó O MATHEUS CORRENDO</h1>
-        <p>{loadError ? `Erro: ${loadError}` : 'Carregando o MatLouz...'}</p>
+        <p>{loadError ? `Erro: ${loadError}` : `Carregando o MatLouz e o labirinto... ${Math.round(loadProgress * 100)}%`}</p>
       </div>
     );
 
@@ -279,6 +291,16 @@ export default function App() {
               </div>
             </div>
 
+            <div className="field">
+              Gráficos
+              <div className="seg">
+                {(['alto', 'baixo'] as Quality[]).map((q) => (
+                  <button key={q} className={quality === q ? 'on' : ''} onClick={() => setQuality(q)}>
+                    {q === 'alto' ? '✨ Alto (sombras, oclusão, SMAA)' : '⚡ Baixo (PC mais fraco)'}
+                  </button>
+                ))}
+              </div>
+            </div>
             <button className={`toggle ${invincible ? 'on' : ''}`} onClick={() => setInvincible((v) => !v)}>
               🛡️ Modo Invencível: <b>{invincible ? 'LIGADO' : 'desligado'}</b>
               <span className="tiny"> {invincible ? '(o MatLouz não te pega)' : ''}</span>
@@ -372,6 +394,16 @@ export default function App() {
                     }}
                   >
                     {d === 'normal' ? 'Normal' : '💀 Pesadelo'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="field">
+              Gráficos
+              <div className="seg">
+                {(['alto', 'baixo'] as Quality[]).map((q) => (
+                  <button key={q} className={quality === q ? 'on' : ''} onClick={() => setQuality(q)}>
+                    {q === 'alto' ? '✨ Alto (sombras, oclusão, SMAA)' : '⚡ Baixo (PC mais fraco)'}
                   </button>
                 ))}
               </div>
