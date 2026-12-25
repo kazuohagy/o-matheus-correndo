@@ -36,15 +36,17 @@ export interface PoseMsg {
   interact: boolean;
   /** jogador está no modo invencível */
   inv?: boolean;
+  /** poderes: [super saiyajin 0/1, carga do kamehameha 0..1, força do disparo 0..1] */
+  ki?: [number, number, number];
 }
 
 /** estado autoritativo enviado pelo host ~15x/s */
 export interface Snapshot {
   e: number; // tempo decorrido
   /** [id, x, z, yaw, pitch, flags(1 lanterna | 2 correndo), status(0 vivo, 1 caído, 2 escapou), progresso de reviver] */
-  a: [string, number, number, number, number, number, number, number][];
-  /** MatLouz: [x, z, yaw, velocidade, perseguindo 0/1, forma 0 peruano/1 duende, comemorando 0/1] */
-  m: [number, number, number, number, number, number, number];
+  a: [string, number, number, number, number, number, number, number, number?, number?][];
+  /** MatLouz: [x, z, yaw, velocidade, perseguindo 0/1, forma 0 peruano/1 duende, comemorando 0/1, atingido 0/1] */
+  m: [number, number, number, number, number, number, number, number?];
   c: number[]; // ids dos símbolos coletados
   d: number; // porta aberta 0/1
   end?: GameResultMsg;

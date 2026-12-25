@@ -303,7 +303,7 @@ export default function App() {
             </div>
             <button className={`toggle ${invincible ? 'on' : ''}`} onClick={() => setInvincible((v) => !v)}>
               🛡️ Modo Invencível: <b>{invincible ? 'LIGADO' : 'desligado'}</b>
-              <span className="tiny"> {invincible ? '(o MatLouz não te pega)' : ''}</span>
+              <span className="tiny"> {invincible ? '(o MatLouz não te pega · Q Kamehameha · T Super Saiyajin)' : ''}</span>
             </button>
             {ROOM_FROM_URL && (
               <button className="big danger" disabled={netBusy} onClick={() => joinRoom(ROOM_FROM_URL)}>
@@ -349,7 +349,7 @@ export default function App() {
             </div>
 
             <p className="controls">
-              <b>WASD</b> andar · <b>Mouse</b> olhar · <b>Shift</b> correr · <b>F</b> lanterna · <b>E</b> coletar/reviver · <b>M</b> mudo
+              <b>WASD</b> andar · <b>Mouse</b> olhar · <b>Shift</b> correr · <b>F</b> lanterna · <b>E</b> coletar/reviver · <b>M</b> mudo · no modo invencível: <b>Q</b> Kamehameha · <b>T</b> Super Saiyajin
             </p>
             <p className="tiny">
               Modelos 3D: {assets && Object.keys(assets.glb).length ? `.glb gerado (${Object.keys(assets.glb).join(', ')})` : 'fallback com as fotos IMG_2053 e IMG_1970'}
@@ -410,7 +410,7 @@ export default function App() {
             </div>
             <button className={`toggle ${invincible ? 'on' : ''}`} onClick={() => setInvincible((v) => !v)}>
               🛡️ Modo Invencível: <b>{invincible ? 'LIGADO' : 'desligado'}</b>
-              <span className="tiny"> {invincible ? '(o MatLouz não te pega)' : ''}</span>
+              <span className="tiny"> {invincible ? '(o MatLouz não te pega · Q Kamehameha · T Super Saiyajin)' : ''}</span>
             </button>
             {isHost ? (
               <button className="big danger" onClick={hostStart}>
@@ -523,6 +523,8 @@ function Hud({ hud }: { hud: HudState }) {
         <div className="flash">🔦 {hud.flashlight ? 'ligada' : 'desligada'} (F)</div>
       </div>
 
+      {hud.power && <PowerHud p={hud.power} />}
+
       <div className="crosshair" />
       {hud.prompt && (
         <div className="prompt">
@@ -540,6 +542,33 @@ function Hud({ hud }: { hud: HudState }) {
           Você foi pego! Assistindo <b>{hud.spectating}</b> · clique/Espaço troca · um aliado pode te reviver segurando E
         </div>
       )}
+    </div>
+  );
+}
+
+function PowerHud({ p }: { p: NonNullable<HudState['power']> }) {
+  const ready = !p.charging && !p.firing && p.cooldown <= 0;
+  const kiWidth = p.charging ? p.charge : p.firing ? 1 : 1 - p.cooldown;
+  const kiLabel = p.charging
+    ? p.charge >= 1
+      ? 'CARGA MÁXIMA! Solte Q!'
+      : 'Carregando... (segure Q)'
+    : p.firing
+      ? 'HAAAAAA!'
+      : ready
+        ? 'Pronto (segure Q e solte)'
+        : 'Recarregando...';
+  return (
+    <div className={`hud-br ${p.ssj ? 'ssj' : ''}`}>
+      <div className="bar-label">
+        🌀 Kamehameha <span className="key">Q</span> — {kiLabel}
+      </div>
+      <div className="bar">
+        <div className={`fill ki ${p.charging && p.charge >= 1 ? 'max' : ''} ${ready || p.charging || p.firing ? '' : 'cd'}`} style={{ width: `${kiWidth * 100}%` }} />
+      </div>
+      <div className={`ssj-state ${p.ssj ? 'on' : ''}`}>
+        ⚡ Super Saiyajin <span className="key">T</span> — {p.transforming ? 'TRANSFORMANDO...' : p.ssj ? 'ATIVO' : 'desligado'}
+      </div>
     </div>
   );
 }

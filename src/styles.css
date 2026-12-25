@@ -607,3 +607,52 @@ button.toggle.on {
   font-weight: 800;
   text-shadow: 0 0 8px #2f9a45, 1px 1px 2px #000;
 }
+
+/* poderes do modo invencível */
+.hud-br {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  text-shadow: 1px 1px 2px #000;
+}
+.hud-br .key {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid #9ad0ff;
+  border-radius: 3px;
+  font-weight: 800;
+  color: #cfe8ff;
+}
+.fill.ki {
+  background: linear-gradient(90deg, #2a6cff, #8fd8ff, #ffffff);
+  box-shadow: 0 0 10px #4aa8ff;
+  transition: width 0.08s linear;
+}
+.fill.ki.max {
+  animation: ki-pulse 0.15s infinite alternate;
+}
+.fill.ki.cd {
+  background: #2a4058;
+  box-shadow: none;
+}
+@keyframes ki-pulse {
+  from { filter: brightness(1); }
+  to { filter: brightness(1.8); }
+}
+.ssj-state {
+  color: #b9a76a;
+}
+.ssj-state.on {
+  color: #ffe066;
+  font-weight: 800;
+  text-shadow: 0 0 10px #ffb800, 1px 1px 2px #000;
+}
+.hud-br.ssj .key {
+  border-color: #ffd84a;
+  color: #fff1b0;
+}

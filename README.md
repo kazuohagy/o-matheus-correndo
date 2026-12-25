@@ -31,8 +31,23 @@ Não precisa configurar nenhum asset manualmente.
 | F | ligar/desligar lanterna (desligada, o MatLouz te vê de mais perto) |
 | E | coletar símbolo / segurar para reviver aliado |
 | M | mudo |
+| Q (segurar e soltar) | **Kamehameha**, só no modo invencível |
+| T | **Super Saiyajin** liga/desliga, só no modo invencível |
 
 No menu e no lobby há o botão **🛡️ Modo Invencível**: o MatLouz continua te perseguindo, mas quando encosta ele fica tonto e é empurrado para trás, sem te pegar. No multiplayer cada jogador escolhe o seu.
+
+### Poderes (só no modo invencível)
+
+- **Kamehameha (Q)**: segure para carregar uma bola de energia azul entre as mãos (carga máxima em 2 s) e solte para disparar o feixe.
+  Quanto maior a carga, mais longo e forte o disparo. O feixe arremessa o MatLouz e o deixa atordoado. Recarga de 5 s.
+- **Super Saiyajin (T)**: transformação com grito, tremor e clarão. A onda de choque empurra o MatLouz se ele estiver perto.
+  Transformado, você ganha aura dourada, corre 40% mais rápido, tem estamina infinita, carrega mais rápido e dispara um Kamehameha maior (recarga de 2,5 s).
+- No multiplayer os outros jogadores veem o seu feixe e a sua aura.
+- O som é procedural e a voz usa o sintetizador do navegador. Para usar áudios próprios, coloque em `public/audio/`
+  (a pasta está no `.gitignore`, então não vai para o repositório):
+  - `kamehameha.mp3`: tocado ao soltar o poder;
+  - `kamehameha-carga.mp3`: tocado ao começar a carregar (opcional);
+  - `super-saiyajin.mp3`: tocado na transformação.
 
 ## Mecânicas
 
@@ -111,6 +126,8 @@ src/
   game/character.ts  modelos do MatLouz (GLB ou fallback com fotos)
   game/audio.ts      áudio procedural
   game/net.ts        multiplayer P2P (PeerJS)
+  game/powers.ts     efeitos do Kamehameha e da aura Super Saiyajin
+  game/postfx.ts     pós-processamento (SSAO, neblina volumétrica, bloom, granulação)
   game/avatars.ts    bonecos dos outros jogadores/bots com lanterna e nome
   game/textures.ts   texturas procedurais e recortes das fotos
 scripts/generate-models.mjs  geração automática dos .glb

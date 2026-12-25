@@ -7,6 +7,7 @@ import type { Difficulty, GameResultMsg, LobbyPlayer, Net, NetMsg, PoseMsg, Snap
 import { glowSprite } from './textures';
 import { buildEnvironment, type BuiltEnvironment, type EnvAssets, type Quality } from './environment';
 import { PostFX } from './postfx';
+import { FirstPersonAura, KiBeam, SaiyanAura } from './powers';
 
 export type Mode = 'solo' | 'host' | 'client';
 export type Status = 0 | 1 | 2; // vivo, caído, escapou
@@ -52,6 +53,18 @@ export interface HudState {
   message: string | null;
   paused: boolean;
   invincible: boolean;
+  /** poderes (só no modo invencível) */
+  power: HudPower | null;
+}
+
+export interface HudPower {
+  ssj: boolean;
+  transforming: boolean;
+  charging: boolean;
+  charge: number;
+  firing: boolean;
+  /** 0 = pronto, 1 = acabou de usar */
+  cooldown: number;
 }
 
 export interface GameCallbacks {
@@ -85,6 +98,11 @@ interface Actor {
   bot?: BotBrain;
   stamina: number;
   invincible: boolean;
+  /** poderes: super saiyajin, carga do kamehameha (0..1) e força do disparo (0..1) */
+  ssj: boolean;
+  kiCharge: number;
+  kiFire: number;
+  kiFx?: { beam: KiBeam; aura: SaiyanAura };
 }
 
 interface BotBrain {
@@ -109,6 +127,9 @@ interface Symbol3D {
 type MatState = 'idle' | 'patrol' | 'investigate' | 'chase' | 'search' | 'celebrate';
 
 const PLAYER_R = 0.35;
+const KI_COOLDOWN = 5;
+const KI_COOLDOWN_SSJ = 2.5;
+const SSJ_TRANSFORM = 1.8;
 const EYE = 1.62;
 const WALK = 3.2;
 const RUN = 5.6;
@@ -149,7 +170,29 @@ export class Game {
     form: 0,
     stepAcc: 0,
     celebrate: false,
+    /** tempo restante atordoado/arremessado pelo kamehameha */
+    hitT: 0,
   };
+  // poderes do jogador local
+  private pw = {
+    charging: false,
+    charge: 0,
+    fireT: 0,
+    fireDur: 0,
+    firePower: 0,
+    cooldown: 0,
+    ssj: false,
+    transformT: -1,
+    hitMsg: false,
+    flash: 0,
+    kiGlow: 0,
+    ssjFade: 0,
+  };
+  private localBeam = new KiBeam(undefined, { firstPerson: true });
+  private fpAura = new FirstPersonAura();
+  private kiLights: THREE.PointLight[] = [];
+  private auraLight: THREE.PointLight;
+  private fovKick = 0;
   private flashlight: THREE.SpotLight;
   private spotPool: THREE.SpotLight[] = [];
   private doorLight: THREE.PointLight;
@@ -262,6 +305,16 @@ export class Game {
     this.scene.add(this.doorLight);
     this.matGlow = new THREE.PointLight(0xff2010, 0, 6, 1.5);
     this.scene.add(this.matGlow);
+    // luzes do kamehameha (bola e impacto) e da aura: criadas desligadas para não recompilar shaders
+    for (let i = 0; i < 2; i++) {
+      const l = new THREE.PointLight(0x5aa8ff, 0, 14, 1.4);
+      this.kiLights.push(l);
+      this.scene.add(l);
+    }
+    this.auraLight = new THREE.PointLight(0xffc840, 0, 8, 1.5);
+    this.scene.add(this.auraLight);
+    this.scene.add(this.localBeam.root);
+    this.camera.add(this.fpAura.root);
 
     this.buildLevel();
     this.mat = new MatLouzAvatar(assets);
@@ -298,6 +351,7 @@ export class Game {
     document.addEventListener('pointerlockchange', this.onLock);
     this.renderer.domElement.addEventListener('click', this.requestLock);
     this.audio.init();
+    this.audio.loadCustom();
     this.showMessage('Encontre os 6 Símbolos Peruanos e fuja pela Porta de Saída!', 5);
     this.paused = cfg.mode === 'solo';
     if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = this; // gancho para testes
@@ -499,6 +553,9 @@ export class Game {
         speed: 0,
         stamina: 1,
         invincible: isLocal && !!this.cfg.invincible,
+        ssj: false,
+        kiCharge: 0,
+        kiFire: 0,
       };
       // olha para o corredor mais aberto
       a.yaw = this.bestYaw(this.world.data.spawn);
@@ -570,11 +627,282 @@ export class Game {
     if (e.code === 'KeyE' && !e.repeat) this.tryInteract();
     if (e.code === 'Space' && this.local.status !== 0) this.spectateIdx++;
     if (e.code === 'KeyM' && !e.repeat) this.audio.setMuted(!this.audio.muted);
+    if (e.code === 'KeyQ' && !e.repeat) this.startCharge();
+    if (e.code === 'KeyT' && !e.repeat) this.toggleSaiyan();
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
+    if (e.code === 'KeyQ') this.releaseCharge();
   };
+
+  // ---------------------------------------------------------------- poderes (modo invencível)
+  private canUsePowers() {
+    return this.local.invincible && this.local.status === 0 && !this.paused && !this.ended && this.jumpT < 0;
+  }
+
+  private startCharge() {
+    const p = this.pw;
+    if (!this.canUsePowers()) return;
+    if (p.charging || p.fireT > 0 || p.transformT >= 0) return;
+    if (p.cooldown > 0) {
+      this.showMessage(`Kamehameha recarregando... ${p.cooldown.toFixed(1)}s`, 1.2);
+      return;
+    }
+    p.charging = true;
+    p.charge = 0;
+    this.audio.kiChargeStart();
+    if (!this.audio.playCustom('kamehameha-carga')) this.audio.speak('Kaaaa... meeee... haaaa... meeee...', { force: true, rate: 0.75, pitch: 1.3 });
+  }
+
+  private releaseCharge() {
+    const p = this.pw;
+    if (!p.charging) return;
+    p.charging = false;
+    this.audio.kiChargeStop();
+    const power = Math.max(0.3, p.charge);
+    p.firePower = power;
+    p.fireDur = p.fireT = 1.1 + power * 1.3;
+    p.hitMsg = false;
+    p.flash = 0.25 + power * 0.25;
+    this.shake = Math.max(this.shake, 0.35 + power * 0.4);
+    this.fovKick = 1;
+    this.audio.kiFire(p.fireDur, 0.6 + power * 0.4);
+    if (!this.audio.playCustom('kamehameha')) {
+      if (this.audio.hasCustom('kamehameha-carga')) return;
+      this.audio.speak('HAAAAAAAAAA!', { force: true, rate: 0.7, pitch: 1.6 });
+    }
+  }
+
+  private toggleSaiyan() {
+    const p = this.pw;
+    if (!this.canUsePowers() || p.transformT >= 0 || p.charging || p.fireT > 0) return;
+    if (p.ssj) {
+      p.ssj = false;
+      this.audio.aura(false);
+      this.showMessage('Você voltou ao normal.', 2);
+      return;
+    }
+    p.transformT = 0;
+    this.audio.ssjTransform(SSJ_TRANSFORM);
+    if (!this.audio.playCustom('super-saiyajin')) this.audio.speak('Aaaaaaaaaaahhhhhhhhhh!', { force: true, rate: 0.55, pitch: 0.4 });
+    this.showMessage('⚡ TRANSFORMANDO EM SUPER SAIYAJIN... ⚡', SSJ_TRANSFORM);
+  }
+
+  /** estado dos poderes do jogador local (chamado a cada passo) */
+  private updatePowers(dt: number) {
+    const p = this.pw;
+    const l = this.local;
+    p.cooldown = Math.max(0, p.cooldown - dt);
+    p.flash = Math.max(0, p.flash - dt * 1.8);
+    if (!l.invincible || l.status !== 0) {
+      if (p.charging) {
+        p.charging = false;
+        this.audio.kiChargeStop();
+      }
+      p.fireT = 0;
+      if (p.ssj) this.audio.aura(false);
+      p.ssj = false;
+      p.transformT = -1;
+    }
+    if (p.charging) {
+      p.charge = Math.min(1, p.charge + dt / (p.ssj ? 1.3 : 2));
+      this.audio.kiChargeSet(p.charge);
+      this.shake = Math.max(this.shake, p.charge * 0.12);
+      if (!this.keys.has('KeyQ')) this.releaseCharge();
+    }
+    let fire = 0;
+    if (p.fireT > 0) {
+      p.fireT -= dt;
+      const el = p.fireDur - p.fireT;
+      fire = Math.min(1, el / 0.12) * Math.min(1, Math.max(0, p.fireT) / 0.3) * (0.7 + p.firePower * 0.3);
+      this.shake = Math.max(this.shake, 0.18 * p.firePower);
+      if (p.fireT <= 0) {
+        p.fireT = 0;
+        p.charge = 0;
+        p.cooldown = p.ssj ? KI_COOLDOWN_SSJ : KI_COOLDOWN;
+      }
+    }
+    if (p.transformT >= 0) {
+      p.transformT += dt;
+      this.shake = Math.max(this.shake, 0.15 + (p.transformT / SSJ_TRANSFORM) * 0.5);
+      if (p.transformT >= SSJ_TRANSFORM) {
+        p.transformT = -1;
+        p.ssj = true;
+        p.flash = 1;
+        this.shake = 1;
+        this.audio.aura(true);
+        this.showMessage('⚡ SUPER SAIYAJIN! Mais rápido, estamina infinita e Kamehameha mais forte! (T para voltar) ⚡', 4);
+        this.saiyanShockwave(l);
+      }
+    }
+    l.ssj = p.ssj;
+    l.kiCharge = p.charging ? Math.max(0.05, p.charge) : p.fireT > 0 ? p.firePower : 0;
+    l.kiFire = fire;
+    p.ssjFade += ((p.ssj ? 1 : p.transformT >= 0 ? p.transformT / SSJ_TRANSFORM : 0) - p.ssjFade) * (1 - Math.exp(-dt * 4));
+  }
+
+  /** onda de choque da transformação: empurra o MatLouz se estiver perto */
+  private saiyanShockwave(a: Actor) {
+    if (!this.isAuthority()) return;
+    const m = this.matS;
+    const dx = m.x - a.x;
+    const dz = m.z - a.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 7 || d < 0.01) return;
+    m.x += (dx / d) * (7 - d) * 0.6;
+    m.z += (dz / d) * (7 - d) * 0.6;
+    this.world.collide(m, 0.42);
+    this.stunMat(2.5);
+  }
+
+  private stunMat(secs: number) {
+    const m = this.matS;
+    m.state = 'celebrate'; // reaproveita o estado parado; hitT > 0 indica atordoado, não comemorando
+    m.timer = Math.max(m.timer, secs);
+    m.hitT = Math.max(m.hitT, secs);
+    m.path = [];
+    m.chasing = false;
+    m.celebrate = false;
+  }
+
+  /** direção do olhar de um ator */
+  private lookDir(a: Actor, out = new THREE.Vector3()) {
+    const cp = Math.cos(a.pitch);
+    return out.set(-Math.sin(a.yaw) * cp, Math.sin(a.pitch), -Math.cos(a.yaw) * cp);
+  }
+
+  /** comprimento do feixe até a primeira parede, chão ou teto (máx. 40 m) */
+  private beamReach(o: THREE.Vector3, d: THREE.Vector3) {
+    const step = 0.15;
+    for (let t = 0.3; t < 40; t += step) {
+      const x = o.x + d.x * t;
+      const y = o.y + d.y * t;
+      const z = o.z + d.z * t;
+      if (y < 0.02 || y > WALL_H - 0.02) return t;
+      const [tx, tz] = this.world.tileOf(x, z);
+      if (this.world.solidTile(tx, tz)) return t;
+    }
+    return 40;
+  }
+
+  /** distância ao longo do feixe em que ele atinge o MatLouz (ou null) */
+  private beamHitsMat(o: THREE.Vector3, d: THREE.Vector3, reach: number, radius: number) {
+    const m = this.matS;
+    const cx = m.x - o.x;
+    const cy = 1.0 - o.y;
+    const cz = m.z - o.z;
+    const t = cx * d.x + cy * d.y + cz * d.z;
+    if (t < 0 || t > reach + 0.5) return null;
+    // distância do eixo do feixe ao corpo (cápsula vertical de 0.2 a 1.9 m)
+    const px = o.x + d.x * t;
+    const py = o.y + d.y * t;
+    const pz = o.z + d.z * t;
+    const dyBody = py < 0.2 ? 0.2 - py : py > 1.9 ? py - 1.9 : 0;
+    const dist = Math.hypot(px - m.x, pz - m.z, dyBody);
+    return dist < radius ? Math.max(0.3, t - 0.4) : null;
+  }
+
+  /** autoridade: o feixe de cada jogador arremessa o MatLouz */
+  private applyBeamHits(dt: number) {
+    const m = this.matS;
+    m.hitT = Math.max(0, m.hitT - dt);
+    for (const a of this.actors.values()) {
+      if (a.status !== 0 || a.kiFire < 0.05) continue;
+      const o = this.tmpA.set(a.x, EYE - 0.3, a.z);
+      const d = this.lookDir(a, this.tmpB);
+      const scale = a.ssj ? 1.5 : 1;
+      const reach = this.beamReach(o, d);
+      if (this.beamHitsMat(o, d, reach, 0.75 + 0.35 * scale) === null) continue;
+      const hd = Math.hypot(d.x, d.z) || 1;
+      const push = (7 + a.kiCharge * 5) * scale * a.kiFire * dt;
+      m.x += (d.x / hd) * push;
+      m.z += (d.z / hd) * push;
+      this.world.collide(m, 0.42);
+      this.world.collideProps(m, 0.42);
+      if (m.hitT <= 0 && !a.isLocal) this.audio.kiHit();
+      this.stunMat(2.2 + a.kiCharge * 1.5);
+    }
+  }
+
+  /** desenha os feixes e auras (local e dos outros jogadores) */
+  private updatePowerVisuals(dt: number) {
+    const p = this.pw;
+    const l = this.local;
+    const scale = p.ssj ? 1.5 : 1;
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const look = cam.getWorldDirection(new THREE.Vector3());
+    const eye = cam.getWorldPosition(new THREE.Vector3());
+    // a bola fica entre as mãos, embaixo da mira; o feixe sai dela e converge para o ponto mirado
+    const origin = new THREE.Vector3(0, -0.42, -0.9).applyMatrix4(cam.matrixWorld);
+    const showLocal = l.status === 0 && (l.kiCharge > 0 || l.kiFire > 0);
+    let reach = 0;
+    let impact: THREE.Vector3 | null = null;
+    let fwd = look;
+    if (showLocal) {
+      let aim = this.beamReach(eye, look);
+      if (l.kiFire > 0) {
+        const hit = this.beamHitsMat(eye, look, aim, 0.75 + 0.35 * scale);
+        if (hit !== null) {
+          aim = hit;
+          if (!p.hitMsg) {
+            p.hitMsg = true;
+            this.audio.kiHit();
+            this.showMessage('💥 KAMEHAMEHA! O MatLouz foi arremessado! 💥', 2.5);
+          }
+        }
+      }
+      const target = eye.clone().addScaledVector(look, aim);
+      fwd = target.clone().sub(origin);
+      reach = fwd.length();
+      fwd.normalize();
+      if (l.kiFire > 0) impact = target;
+    }
+    this.localBeam.update(dt, origin, fwd, showLocal ? l.kiCharge : 0, showLocal ? l.kiFire : 0, reach, scale);
+    // luzes azuis: bola e impacto
+    const [ballLight, hitLight] = this.kiLights;
+    ballLight.position.copy(origin);
+    ballLight.intensity = showLocal ? (l.kiCharge * 5 + l.kiFire * 10) * scale : 0;
+    if (impact) {
+      hitLight.position.copy(impact).addScaledVector(fwd, -0.4);
+      hitLight.intensity = 22 * l.kiFire * scale;
+    } else hitLight.intensity = 0;
+    p.kiGlow = showLocal ? Math.max(l.kiCharge * 0.5, l.kiFire) : 0;
+
+    // aura em primeira pessoa e luz dourada em volta
+    this.fpAura.strength = l.status === 0 ? p.ssjFade : 0;
+    this.fpAura.update(dt);
+    this.auraLight.position.set(l.x, 1.2, l.z);
+    this.auraLight.intensity = this.fpAura.strength * (3.5 + Math.sin(this.time * 17) * 0.6);
+
+    // zoom do disparo
+    this.fovKick = Math.max(0, this.fovKick - dt * 1.2);
+    const fov = 75 + l.kiFire * 7 + this.fovKick * 4 - (p.charging ? p.charge * 4 : 0);
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+
+    // outros jogadores
+    for (const a of this.actors.values()) {
+      if (a.isLocal || a.isBot || !a.avatar) continue;
+      const active = a.status === 0 && (a.ssj || a.kiCharge > 0 || a.kiFire > 0);
+      if (!active && !a.kiFx) continue;
+      if (!a.kiFx) {
+        a.kiFx = { beam: new KiBeam(), aura: new SaiyanAura() };
+        this.scene.add(a.kiFx.beam.root);
+        a.avatar.root.add(a.kiFx.aura.root);
+      }
+      const s = a.ssj ? 1.5 : 1;
+      const d = this.lookDir(a, new THREE.Vector3());
+      const o = new THREE.Vector3(a.x, 1.3, a.z).addScaledVector(d, 0.55);
+      const r = a.kiFire > 0 ? this.beamReach(o, d) : 0;
+      const hit = a.kiFire > 0 ? this.beamHitsMat(o, d, r, 0.75 + 0.35 * s) : null;
+      a.kiFx.beam.update(dt, o, d, a.status === 0 ? a.kiCharge : 0, a.status === 0 ? a.kiFire : 0, hit ?? r, s);
+      a.kiFx.aura.update(dt, a.status === 0 && a.ssj, 1);
+    }
+  }
 
   private onResize = () => {
     const w = this.container.clientWidth || window.innerWidth;
@@ -660,6 +988,9 @@ export class Game {
         a.running = p.running;
         a.interact = p.interact;
         a.invincible = !!p.inv;
+        a.ssj = !!p.ki?.[0];
+        a.kiCharge = p.ki?.[1] ?? 0;
+        a.kiFire = p.ki?.[2] ?? 0;
       } else if (msg.t === 'collect') {
         this.collect(msg.id, from);
       } else if (msg.t === 'lobbyReturn') {
@@ -679,12 +1010,12 @@ export class Game {
   private makeSnapshot(): Snapshot {
     const a: Snapshot['a'] = [];
     for (const ac of this.actors.values())
-      a.push([ac.id, r2(ac.x), r2(ac.z), r2(ac.yaw), r2(ac.pitch), (ac.flash ? 1 : 0) | (ac.running ? 2 : 0), ac.status, r2(ac.revive)]);
+      a.push([ac.id, r2(ac.x), r2(ac.z), r2(ac.yaw), r2(ac.pitch), (ac.flash ? 1 : 0) | (ac.running ? 2 : 0) | (ac.ssj ? 4 : 0), ac.status, r2(ac.revive), r2(ac.kiCharge), r2(ac.kiFire)]);
     const m = this.matS;
     return {
       e: r2(this.elapsed),
       a,
-      m: [r2(m.x), r2(m.z), r2(m.yaw), r2(m.speed), m.chasing ? 1 : 0, m.form, m.celebrate ? 1 : 0],
+      m: [r2(m.x), r2(m.z), r2(m.yaw), r2(m.speed), m.chasing ? 1 : 0, m.form, m.celebrate ? 1 : 0, m.hitT > 0 ? 1 : 0],
       c: this.symbols.filter((s) => s.collected).map((s) => s.id),
       d: this.world.doorOpen ? 1 : 0,
       end: this.endSent ?? undefined,
@@ -693,7 +1024,7 @@ export class Game {
 
   private applySnapshot(s: Snapshot) {
     this.elapsed = s.e;
-    for (const [id, x, z, yaw, pitch, flags, status, revive] of s.a) {
+    for (const [id, x, z, yaw, pitch, flags, status, revive, kc, kf] of s.a) {
       const a = this.actors.get(id);
       if (!a) continue;
       if (a.isLocal) {
@@ -712,6 +1043,9 @@ export class Game {
       a.pitch = pitch;
       a.flash = (flags & 1) !== 0;
       a.running = (flags & 2) !== 0;
+      a.ssj = (flags & 4) !== 0;
+      a.kiCharge = kc ?? 0;
+      a.kiFire = kf ?? 0;
       a.status = status as Status;
       a.revive = revive;
     }
@@ -720,6 +1054,7 @@ export class Game {
     m.chasing = s.m[4] === 1;
     m.form = s.m[5];
     m.celebrate = s.m[6] === 1;
+    m.hitT = s.m[7] === 1 ? 0.3 : 0;
     const set = new Set(s.c);
     for (const sym of this.symbols) sym.collected = set.has(sym.id);
     this.world.doorOpen = s.d === 1;
@@ -747,6 +1082,7 @@ export class Game {
     const auth = this.isAuthority();
     if (auth && !this.ended) this.elapsed += dt;
     if (this.local.status === 0 && this.jumpT < 0) this.updateLocal(dt);
+    this.updatePowers(dt);
 
     if (auth) {
       // atores remotos: interpola poses recebidas
@@ -757,6 +1093,7 @@ export class Game {
       if (!this.ended) {
         for (const a of this.actors.values()) if (a.bot && a.status === 0) this.updateBot(a, dt);
         this.updateMatAI(dt);
+        this.applyBeamHits(dt);
         this.updateRules(dt);
       }
     } else {
@@ -779,6 +1116,7 @@ export class Game {
       else if (this.cfg.mode === 'client') {
         const l = this.local;
         const p: PoseMsg = { x: r2(l.x), z: r2(l.z), yaw: r2(l.yaw), pitch: r2(l.pitch), flash: l.flash, running: l.running, interact: this.interactHeld, inv: l.invincible };
+        if (l.ssj || l.kiCharge > 0 || l.kiFire > 0) p.ki = [l.ssj ? 1 : 0, r2(l.kiCharge), r2(l.kiFire)];
         this.cfg.net.send({ t: 'pose', p });
       }
     }
@@ -816,8 +1154,12 @@ export class Game {
       flashIntensity: Math.min(1.2, this.flashlight.intensity / 14),
       lightPos: this.tmpA,
       lightDir: this.tmpB,
-      danger: Math.max(m.chasing ? 0.6 : 0, Math.max(0, 1 - dist / 14)) * (this.local.status === 0 ? 1 : 0.4),
+      // durante o kamehameha o tom vermelho de perigo some para o azul aparecer
+      danger: Math.max(m.chasing ? 0.6 : 0, Math.max(0, 1 - dist / 14)) * (this.local.status === 0 ? 1 : 0.4) * (1 - this.pw.kiGlow * 0.85) * (1 - this.pw.ssjFade * 0.5),
       fury: this.collectedCount(),
+      ki: this.pw.kiGlow,
+      ssj: this.local.status === 0 ? this.pw.ssjFade * 0.6 : 0,
+      whiteFlash: this.pw.flash,
     });
   }
 
@@ -847,9 +1189,16 @@ export class Game {
     if (l.stamina <= 0.01) this.exhausted = true;
     if (this.exhausted && l.stamina > 0.35) this.exhausted = false;
     l.running = wantRun && !this.exhausted;
-    if (l.running) l.stamina = Math.max(0, l.stamina - dt * 0.2);
+    const pw = this.pw;
+    if (pw.ssj) {
+      // super saiyajin: estamina infinita
+      l.stamina = 1;
+      this.exhausted = false;
+    } else if (l.running) l.stamina = Math.max(0, l.stamina - dt * 0.2);
     else l.stamina = Math.min(1, l.stamina + dt * (moving ? 0.11 : 0.2));
-    const speed = moving ? (l.running ? RUN : WALK) * (this.exhausted ? 0.8 : 1) : 0;
+    // carregar/soltar o kamehameha e se transformar deixam o jogador lento ou parado
+    const powerSlow = pw.transformT >= 0 || pw.fireT > 0 ? 0 : pw.charging ? 0.35 : 1;
+    const speed = moving ? (l.running ? RUN : WALK) * (this.exhausted ? 0.8 : 1) * (pw.ssj ? 1.4 : 1) * powerSlow : 0;
     if (moving) {
       const len = Math.hypot(fx, fz);
       fx /= len;
@@ -930,7 +1279,7 @@ export class Game {
       m.timer -= dt;
       m.speed = 0;
       m.chasing = false;
-      m.celebrate = true;
+      m.celebrate = m.hitT <= 0;
       if (m.timer <= 0) {
         m.celebrate = false;
         m.state = 'patrol';
@@ -1386,6 +1735,14 @@ export class Game {
         rig.armL.rotation.set(0, 0, -0.2);
       }
     }
+    // arremessado pelo kamehameha: inclina para trás e balança
+    if (m.hitT > 0) {
+      this.mat.root.rotation.x = -0.45 + Math.sin(this.time * 18) * 0.12;
+      this.mat.root.rotation.z = Math.sin(this.time * 11) * 0.15;
+    } else {
+      this.mat.root.rotation.x *= 0.85;
+      this.mat.root.rotation.z *= 0.85;
+    }
     this.matGlow.position.set(m.x, 1.9, m.z);
     this.matGlow.intensity = (m.chasing ? 1.5 : 0.3) + fury * 0.35;
 
@@ -1476,6 +1833,7 @@ export class Game {
     if (Math.random() < chance) flick = Math.random() < 0.5 ? 0.05 : 0.5 + Math.random() * 0.5;
     const jumping = this.jumpT >= 0 && this.jumpT < 1.4;
     this.flashlight.intensity = jumping ? 2.5 * (0.6 + Math.random() * 0.4) : local.flash && local.status === 0 ? 14 * flick : 0;
+    this.updatePowerVisuals(dt);
   }
 
   private pushHud(dt: number, paused: boolean) {
@@ -1525,6 +1883,16 @@ export class Game {
       message: this.message?.text ?? (this.grace > 0 && this.isAuthority() ? `O MatLouz acorda em ${Math.ceil(this.grace)}...` : null),
       paused,
       invincible: l.invincible,
+      power: l.invincible
+        ? {
+            ssj: this.pw.ssj,
+            transforming: this.pw.transformT >= 0,
+            charging: this.pw.charging,
+            charge: this.pw.charge,
+            firing: this.pw.fireT > 0,
+            cooldown: this.pw.cooldown / (this.pw.ssj ? KI_COOLDOWN_SSJ : KI_COOLDOWN),
+          }
+        : null,
     });
   }
 
@@ -1544,8 +1912,11 @@ export class Game {
     document.removeEventListener('mousemove', this.onMouse);
     document.removeEventListener('pointerlockchange', this.onLock);
     if (document.pointerLockElement) document.exitPointerLock();
+    this.audio.kiChargeStop();
     this.audio.dispose();
     this.post.dispose();
+    this.localBeam.dispose();
+    for (const a of this.actors.values()) a.kiFx?.beam.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       mesh.geometry?.dispose?.();

@@ -176,11 +176,14 @@ const FinalShader = {
     aberration: { value: 1 },
     danger: { value: 0 },
     fury: { value: 0 },
+    ki: { value: 0 },
+    ssj: { value: 0 },
+    whiteFlash: { value: 0 },
   },
   vertexShader: fullscreenVert,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float time, grain, vignette, aberration, danger, fury;
+    uniform float time, grain, vignette, aberration, danger, fury, ki, ssj, whiteFlash;
     varying vec2 vUv;
     float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
@@ -196,6 +199,9 @@ const FinalShader = {
       col = mix(vec3(l), col, 0.78 - fury * 0.03);
       col = mix(col * vec3(0.88, 0.95, 1.06), col * vec3(1.06, 1.0, 0.9), smoothstep(0.15, 0.7, l));
       col = mix(col, col * vec3(1.35, 0.7, 0.68), clamp(danger * 0.35 + fury * 0.03, 0.0, 0.6));
+      // poderes: brilho azul do kamehameha, tom dourado do super saiyajin e clarão
+      col += vec3(0.2, 0.45, 1.0) * ki * 0.22 * (1.0 - clamp(r2 * 1.8, 0.0, 1.0));
+      col = mix(col, col * vec3(1.3, 1.12, 0.65) + vec3(0.035, 0.025, 0.0), ssj * 0.55);
       // contraste levemente maior
       col = (col - 0.5) * 1.06 + 0.5;
       // vinheta
@@ -203,6 +209,7 @@ const FinalShader = {
       // granulação animada
       float n = rand(vUv * vec2(1920.0, 1080.0) + fract(time * 7.13));
       col += (n - 0.5) * grain * (0.7 + 0.6 * (1.0 - l));
+      col = mix(col, vec3(1.0, 0.98, 0.9), clamp(whiteFlash, 0.0, 1.0));
       gl_FragColor = vec4(max(col, 0.0), 1.0);
     }
   `,
@@ -236,6 +243,9 @@ export interface PostFxFrame {
   lightDir: THREE.Vector3;
   danger: number;
   fury: number;
+  ki?: number;
+  ssj?: number;
+  whiteFlash?: number;
 }
 
 export class PostFX {
@@ -280,6 +290,9 @@ export class PostFX {
     u.time.value = f.time;
     u.danger.value = f.danger;
     u.fury.value = f.fury;
+    u.ki.value = f.ki ?? 0;
+    u.ssj.value = f.ssj ?? 0;
+    u.whiteFlash.value = f.whiteFlash ?? 0;
     this.composer.render(dt);
   }
 
