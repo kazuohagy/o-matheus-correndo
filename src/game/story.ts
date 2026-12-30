@@ -55,17 +55,17 @@ export const INTRO_SECS = 17;
 export const FLASHBACK = {
   corrida: {
     card: 'UMA LEMBRANÇA DO MATLOUZ',
-    caption: 'Primeira viagem ao Peru. O bondinho está saindo, e o Matheus está atrasado.',
-    hint: 'CORRE! Segure W + Shift · A e D desviam das pedras',
+    caption: 'Rio de Janeiro. A turma foi no bondinho, e do nada o Matheus saiu correndo.',
+    hint: 'CORRE! Segure W + Shift · A e D desviam dos cocos',
   },
   bondinho: {
     card: 'O BONDINHO',
-    caption: 'Lá na encosta tem uma porta de pedra. E tem alguém tocando flauta.',
+    caption: 'Lá em cima, o Matheus ouviu uma flauta. Ninguém mais ouviu.',
     hint: 'O vento está forte! A e D equilibram a cabine',
   },
   altar: {
     card: 'ANOS DEPOIS...',
-    caption: 'Ele nunca esqueceu aquela música. Então voltou.',
+    caption: 'Peru. Era a mesma flauta que ele ouviu no Rio.',
     after: 'A porta sumiu. E ali, onde não tinha nada, apareceu um poncho.',
     hint: 'Segure W para chegar ao altar',
   },

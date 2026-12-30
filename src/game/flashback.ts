@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { AudioEngine } from './audio';
+import { PlayerAvatar } from './avatars';
 import { animateRig, buildRig, type CharacterAssets, type Rig } from './character';
 import type { EnvAssets } from './environment';
 import { FLASHBACK } from './story';
 import { glowSprite, weaveTexture } from './textures';
 
 // Lembrança jogável do MatLouz, em primeira pessoa e numa cena separada do labirinto:
-// correr até o bondinho -> equilibrar a cabine -> anos depois, o altar e o poncho.
+// no Rio, o Matheus sai correndo até o bondinho -> equilibrar a cabine -> anos depois, no Peru, o altar e o poncho.
 // Nenhuma parte tem derrota: quem fica parado avança sozinho no tempo limite.
 
 export interface FlashInput {
@@ -68,6 +69,7 @@ export class Flashback {
   private poncho: THREE.Object3D | null = null;
   private lights: THREE.PointLight[] = [];
   private rig: Rig | null = null;
+  private friends: PlayerAvatar[] = [];
 
   constructor(
     private assets: CharacterAssets,
@@ -116,6 +118,11 @@ export class Flashback {
         this.stumble = 0.8;
         this.audio.matStep(0, 0);
       }
+    // a turma fica para trás, olhando ele correr
+    for (const f of this.friends) {
+      f.root.rotation.y = Math.atan2(this.x - f.root.position.x, this.z - f.root.position.z);
+      f.update(dt, 0, 0, false, 0);
+    }
     this.walkFeel(dt, speed);
     if (this.cabin) this.cabin.position.y = 3.1 + Math.sin(this.time * 1.4) * 0.06;
     this.work = Math.min(1, -this.z / TRACK);
@@ -251,6 +258,8 @@ export class Flashback {
   }
 
   dispose() {
+    for (const f of this.friends) f.dispose();
+    this.friends = [];
     for (const o of this.owned) o.dispose();
     this.owned = [];
   }
@@ -284,18 +293,51 @@ export class Flashback {
     return new THREE.MeshStandardMaterial({ roughness: 0.95, ...opts });
   }
 
-  private mountains(count: number, y: number, zFrom: number, zTo: number) {
-    for (let i = 0; i < count; i++) {
-      const side = i % 2 ? 1 : -1;
-      const h = 35 + ((i * 37) % 30);
-      const m = this.mesh(
-        new THREE.ConeGeometry(h * 0.75, h, 6),
-        this.std({ color: i % 3 ? 0x5d6b45 : 0x6f6248, flatShading: true }),
-        side * (38 + ((i * 23) % 34)),
-        y + h / 2,
-        zFrom + ((zTo - zFrom) * i) / count,
-      );
-      m.rotation.y = i;
+  /** morro arredondado de pedra, com mata na base */
+  private hill(x: number, y: number, z: number, w: number, h: number) {
+    const rock = this.mesh(new THREE.SphereGeometry(1, 28, 20), this.std({ color: 0x7d7468 }), x, y, z);
+    rock.scale.set(w, h, w);
+    const woods = this.mesh(new THREE.SphereGeometry(1, 24, 14), this.std({ color: 0x3f6b35 }), x, y, z);
+    woods.scale.set(w * 1.45, h * 0.42, w * 1.45);
+  }
+
+  private sea(y: number) {
+    const m = this.mesh(new THREE.PlaneGeometry(700, 700), this.std({ color: 0x2f7fa0, roughness: 0.25, metalness: 0.1 }), 0, y, -120);
+    m.rotation.x = -Math.PI / 2;
+  }
+
+  /** calçadão de ondas em pedra portuguesa */
+  private promenadeTexture() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#e9e4d8';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#26241f';
+    for (let k = 0; k < 2; k++) {
+      ctx.beginPath();
+      for (let x = 0; x <= 256; x += 4) ctx.lineTo(x, k * 128 + 32 + Math.sin((x / 256) * Math.PI * 2) * 26);
+      for (let x = 256; x >= 0; x -= 4) ctx.lineTo(x, k * 128 + 90 + Math.sin((x / 256) * Math.PI * 2) * 26);
+      ctx.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(2, (TRACK + 40) / 3);
+    t.anisotropy = 8;
+    t.colorSpace = THREE.SRGBColorSpace;
+    this.owned.push(t);
+    return t;
+  }
+
+  private palm(x: number, z: number) {
+    const trunk = this.mesh(new THREE.CylinderGeometry(0.1, 0.17, 5.4, 8), this.std({ color: 0x7a5c3c }), x, 2.7, z);
+    trunk.rotation.z = Math.sin(z) * 0.08;
+    for (let i = 0; i < 7; i++) {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, 5.4, z);
+      pivot.rotation.set(0, (i / 7) * Math.PI * 2, -0.45, 'YXZ');
+      this.scene.add(pivot);
+      this.mesh(new THREE.BoxGeometry(2.3, 0.04, 0.42), this.std({ color: 0x3c7a34, side: THREE.DoubleSide }), 1.1, 0, 0, pivot);
     }
   }
 
@@ -321,48 +363,63 @@ export class Flashback {
     c.rotation.x = Math.PI / 2;
   }
 
+  /** Rio de Janeiro: calçadão à beira-mar até a estação do bondinho */
   private buildRun() {
-    this.reset(0xe2b98a, 25, 130);
-    this.scene.add(new THREE.HemisphereLight(0xffe2b8, 0x5a4a30, 1.6));
-    const sun = new THREE.DirectionalLight(0xffc888, 2.2);
-    sun.position.set(-20, 18, -30);
+    this.reset(0x9fd0e6, 60, 260);
+    this.scene.add(new THREE.HemisphereLight(0xdff2ff, 0x8a7a5a, 1.7));
+    const sun = new THREE.DirectionalLight(0xfff0cc, 2.4);
+    sun.position.set(-20, 30, 10);
     this.scene.add(sun);
-    this.mesh(new THREE.PlaneGeometry(260, 300), this.std({ color: 0x77804c }), 0, -0.02, -80).rotation.x = -Math.PI / 2;
-    this.mesh(new THREE.PlaneGeometry(6, TRACK + 40), this.std({ map: this.tex('floor', 3, 50) }), 0, 0, -TRACK / 2).rotation.x = -Math.PI / 2;
-    for (const sx of [-1, 1])
-      this.mesh(new THREE.BoxGeometry(0.5, 0.9, TRACK + 30), this.std({ map: this.tex('wall_stone', 50, 0.6) }), sx * 3.3, 0.45, -TRACK / 2 + 5);
-    this.mountains(18, -4, 0, -150);
+    this.sea(-1.2);
+    // calçada, com a mureta do lado do mar e o gramado do outro
+    this.mesh(new THREE.PlaneGeometry(6, TRACK + 40), this.std({ map: this.promenadeTexture() }), 0, 0, -TRACK / 2).rotation.x = -Math.PI / 2;
+    this.mesh(new THREE.BoxGeometry(0.4, 0.7, TRACK + 40), this.std({ color: 0xd8d0c0 }), -3.2, 0.1, -TRACK / 2);
+    this.mesh(new THREE.BoxGeometry(26, 1.4, TRACK + 60), this.std({ color: 0x5f9a48 }), 16, -0.72, -TRACK / 2);
+    for (let i = 0; i < 9; i++) this.palm(4.4 + (i % 2) * 1.6, -4 - i * 8.5);
+    // Pão de Açúcar ao fundo e o morro da Urca antes dele
+    this.hill(-6, -4, -205, 34, 78);
+    this.hill(48, -4, -165, 34, 40);
     const lanes = [-1.6, 0.4, 1.5, -0.6, 1.7, -1.7, 0];
-    this.rocks = lanes.map((x, i) => ({ x, z: -11 - i * 7.6, hit: false }));
-    for (const r of this.rocks) this.mesh(new THREE.DodecahedronGeometry(0.5), this.std({ color: 0x6d635a, flatShading: true }), r.x, 0.25, r.z);
+    this.rocks = lanes.map((x, i) => ({ x, z: -13 - i * 7.6, hit: false }));
+    // cocos verdes no caminho
+    for (const r of this.rocks) this.mesh(new THREE.SphereGeometry(0.36, 14, 10), this.std({ color: 0x5d9a3a, roughness: 0.6 }), r.x, 0.34, r.z);
+    ['#ffd166', '#4cc9f0', '#f72585'].forEach((color, i) => {
+      const f = new PlayerAvatar('', color, false);
+      f.label.visible = false;
+      f.root.position.set(1.9 + (i % 2) * 0.6, 0, -4.5 - i * 1.1);
+      this.scene.add(f.root);
+      this.friends.push(f);
+    });
     // estação com a cabine esperando
     const end = -TRACK - 5;
-    for (const sx of [-1, 1]) this.mesh(new THREE.BoxGeometry(0.5, 6, 0.5), this.std({ map: this.tex('wood', 0.5, 3) }), sx * 2.6, 3, end + 2);
-    this.mesh(new THREE.BoxGeometry(7, 0.3, 5), this.std({ color: 0x7a2c1e }), 0, 6.1, end);
+    for (const sx of [-1, 1]) this.mesh(new THREE.BoxGeometry(0.5, 6, 0.5), this.std({ color: 0xe8e2d4 }), sx * 2.6, 3, end + 2);
+    this.mesh(new THREE.BoxGeometry(7, 0.3, 5), this.std({ color: 0xd8d0c0 }), 0, 6.1, end);
     this.cabin = this.buildCabin(this.scene);
     this.cabin.position.set(0, 3.1, end - 3);
     this.cable(7.3, 200);
   }
 
+  /** dentro do bondinho, subindo para o Pão de Açúcar com o mar lá embaixo */
   private buildRide() {
-    this.reset(0xc9a487, 30, 150);
+    this.reset(0xf0b98a, 70, 300);
     this.tilt = 0.05;
     this.tiltV = 0;
-    this.scene.add(new THREE.HemisphereLight(0xffd9b0, 0x4a4038, 1.5));
-    const sun = new THREE.DirectionalLight(0xff9a58, 2);
-    sun.position.set(-30, 12, -40);
+    this.scene.add(new THREE.HemisphereLight(0xffe0bc, 0x5a6a70, 1.6));
+    const sun = new THREE.DirectionalLight(0xffa868, 2.2);
+    sun.position.set(-30, 14, -20);
     this.scene.add(sun);
-    this.mountains(26, -52, 20, -150);
-    this.mesh(new THREE.PlaneGeometry(400, 400), this.std({ color: 0x4b5a3a }), 0, -50, -80).rotation.x = -Math.PI / 2;
+    this.sea(-48);
+    this.hill(4, -52, -150, 38, 74);
+    this.hill(-88, -52, -170, 44, 44);
+    this.hill(95, -52, -190, 50, 56);
+    this.hill(62, -52, -70, 26, 26);
+    // a cidade na beira d'água
+    for (let i = 0; i < 46; i++) {
+      const h = 4 + ((i * 17) % 11);
+      this.mesh(new THREE.BoxGeometry(4, h, 4), this.std({ color: i % 3 ? 0xe6ddd0 : 0xc9b8a4 }), -95 + ((i * 29) % 66), -48 + h / 2, -60 - ((i * 13) % 58));
+    }
     this.cabin = this.buildCabin(this.scene);
     this.cable(4.2, 240);
-    // a entrada do labirinto, acesa na encosta à frente
-    this.mesh(new THREE.BoxGeometry(17, 20, 8), this.std({ map: this.tex('wall_stone', 3, 3) }), 19, -8, -82);
-    this.mesh(new THREE.PlaneGeometry(5, 8), new THREE.MeshBasicMaterial({ color: 0x120404 }), 19, -9, -77.9);
-    const glow = glowSprite('rgba(255,60,30,1)');
-    glow.scale.setScalar(15);
-    glow.position.set(19, -9, -76);
-    this.scene.add(glow);
   }
 
   private room(red: boolean) {

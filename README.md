@@ -11,8 +11,8 @@ Cada peça do ritual revela uma página do diário dele. Quando o ritual começa
 São três finais: todos escapam, alguém fica para trás ou ninguém escapa.
 
 A história é contada pelo cenário: uma cena de abertura de 17 s (Espaço pula), bilhetes e fotos nas paredes (E para ver),
-sussurros, a flauta ao longe e o diário narrado. A primeira peça abre uma **lembrança jogável** do MatLouz (correr até o
-bondinho, equilibrar a cabine e, anos depois, o altar); o MatLouz espera todos terminarem. Ao jogar de novo, a abertura e a lembrança não repetem. Todos os textos ficam em `src/game/story.ts`.
+sussurros, a flauta ao longe e o diário narrado. A primeira peça abre uma **lembrança jogável** do MatLouz (no Rio, ele sai
+correndo até o bondinho, equilibra a cabine e, anos depois, acha o altar no Peru); o MatLouz espera todos terminarem. Ao jogar de novo, a abertura e a lembrança não repetem. Todos os textos ficam em `src/game/story.ts`.
 
 ## Como rodar
 

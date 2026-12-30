@@ -1114,7 +1114,7 @@ export class Game {
     this.local.speed = 0;
     this.message = null;
     this.flash = new Flashback(this.assets, this.env, this.audio);
-    this.renderer.domElement.style.filter = 'sepia(0.55) contrast(1.08)';
+    this.renderer.domElement.style.filter = 'sepia(0.35) contrast(1.05)';
   }
 
   private updateFlashback(dt: number) {
