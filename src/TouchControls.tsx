@@ -11,7 +11,8 @@ export function touchText(text: string) {
   return text
     .replace('Segure W + Shift', 'Empurre o controle até o fim')
     .replace('Segure W para', 'Empurre o controle para')
-    .replace('A e D', 'Esquerda e direita');
+    .replace('A e D', 'Esquerda e direita')
+    .replace('[E] ou [Espaço] PULA', 'Toque em E: PULA');
 }
 
 /** controle à esquerda para andar (até o fim corre), arrastar à direita para olhar e botões de ação */
@@ -88,7 +89,7 @@ export function TouchControls({ game, hud }: { game: () => Game | null; hud: Hud
         </div>
       )}
       <div className="tbtns">
-        {(scene || hud.spectating) && hold('Space', hud.spectating ? 'Trocar' : 'Pular')}
+        {(scene || hud.spectating) && hold('Space', hud.spectating ? 'Trocar' : '⏭ Pular')}
         {!scene && hud.power && hold('KeyT', '⚡')}
         {!scene && hud.power && hold('KeyQ', '🌀')}
         {!scene && !hud.spectating && hold('KeyF', '🔦')}

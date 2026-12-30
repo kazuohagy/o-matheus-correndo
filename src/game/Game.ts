@@ -235,6 +235,7 @@ export class Game {
   private exitGlow!: THREE.Mesh;
   private fog: THREE.FogExp2;
   private jumpRig: Rig;
+  private jumpHead: THREE.Object3D | null = null;
 
   private keys = new Set<string>();
   private locked = false;
@@ -383,6 +384,9 @@ export class Game {
 
     // modelo do jumpscare preso na câmera
     this.jumpRig = buildRig(assets, 'duende');
+    this.jumpRig.group.traverse((o) => {
+      if (/head$/i.test(o.name)) this.jumpHead = o;
+    });
     this.jumpRig.group.visible = false;
     this.camera.add(this.jumpRig.group);
 
@@ -743,7 +747,7 @@ export class Game {
       return;
     }
     if (this.flash) {
-      if (e.code === 'Space' && !this.paused) this.flash.finish();
+      if (e.code === 'Space' && !this.paused) this.flash.skip();
       if (e.code === 'KeyE' && !e.repeat) this.flash.press();
       if (e.code === 'KeyM' && !e.repeat) this.audio.setMuted(!this.audio.muted);
       return;
@@ -1146,6 +1150,8 @@ export class Game {
   // ---------------------------------------------------------------- lembrança jogável
   private startFlashback() {
     this.flashSeen = true;
+    // um amigo pode achar a primeira peça enquanto você ainda vê a abertura
+    this.endIntro();
     if (this.cfg.mode === 'host') {
       // o MatLouz fica parado até todos voltarem (ou até o tempo máximo)
       this.memoryHold = true;
@@ -2148,8 +2154,20 @@ export class Game {
       // o rig olha para +z e a câmera para -z: fica de frente para você
       this.jumpRig.group.position.set(0, -1.95, -2.2 + k * 1.6);
       this.jumpRig.group.rotation.set(0, 0, 0);
-      animateRig(this.jumpRig, dt, 6, true, 6, this.time * 3, this.time);
+      // o modelo animado fica de pé, encarando; o boneco simples corre
+      if (this.jumpRig.isGlb) animateRig(this.jumpRig, dt, 0, false, 6, 0, this.time);
+      else animateRig(this.jumpRig, dt, 6, true, 6, this.time * 3, this.time);
       this.jumpRig.armR.rotation.set(-2.3, 0, 0.2);
+      // no modelo animado a cabeça sobe e desce: mantém o rosto no centro da tela
+      const head = this.jumpHead;
+      if (head) {
+        this.camera.updateMatrixWorld(true);
+        const p = this.camera.worldToLocal(head.getWorldPosition(this.tmpA));
+        this.jumpRig.group.position.x -= p.x;
+        this.jumpRig.group.position.y -= p.y + 0.13;
+        this.jumpRig.group.position.z -= p.z + 1.9 - k * 1.2;
+        this.jumpRig.group.position.x += Math.sin(this.time * 63) * 0.02;
+      }
       if (this.jumpT > 1.4 && this.cfg.mode !== 'solo') this.jumpT = -1;
     } else this.jumpRig.group.visible = false;
 

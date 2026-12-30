@@ -11,8 +11,8 @@ Cada peça do ritual revela uma página do diário dele. Quando o ritual começa
 São três finais: todos escapam, alguém fica para trás ou ninguém escapa.
 
 A história é contada pelo cenário: uma cena de abertura de 17 s (Espaço pula), bilhetes e fotos nas paredes (E para ver),
-sussurros, a flauta ao longe e o diário narrado. A primeira peça abre uma **lembrança jogável** do MatLouz (no Rio, ele sai
-correndo até o bondinho, equilibra a cabine e, anos depois, acha o altar no Peru); o MatLouz espera todos terminarem. Ao jogar de novo, a abertura e a lembrança não repetem. Todos os textos ficam em `src/game/story.ts`.
+sussurros, a flauta ao longe e o diário narrado. A primeira peça abre uma **lembrança jogável** do MatLouz (no Rio, pela câmera do vlog, ele sai
+correndo do nada até o bondinho, equilibra a cabine, pula o muro da casa abandonada e, anos depois, acha o altar no Peru); o MatLouz espera todos terminarem. Ao jogar de novo, a abertura e a lembrança não repetem. Todos os textos ficam em `src/game/story.ts`.
 
 ## Como rodar
 
@@ -115,7 +115,7 @@ npm run converter-fbx
 ```
 
 O deslocamento embutido nas animações (root motion) é removido ao carregar, porque quem move o MatLouz é o jogo.
-A forma duende (fúria) continua sendo o modelo em Three.js com a foto.
+A forma duende (fúria) usa `public/models/matlouz-duende.glb`, feito do mesmo jeito (com a Capoeira do Mixamo como comemoração). Sem esse arquivo, o jogo volta ao modelo em Three.js com a foto.
 
 ### Fotos e geração automática
 

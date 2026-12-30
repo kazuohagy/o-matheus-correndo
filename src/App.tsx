@@ -606,6 +606,11 @@ function FlashbackHud({ f }: { f: NonNullable<HudState['flash']> }) {
   return (
     <>
       <div className="flash-vignette" />
+      {f.rec !== null && (
+        <div className="rec">
+          <b>●</b> REC {String(Math.floor(f.rec / 60)).padStart(2, '0')}:{String(Math.floor(f.rec % 60)).padStart(2, '0')}
+        </div>
+      )}
       <div className="flash-hint">
         {IS_TOUCH ? touchText(f.hint) : f.hint}
         {f.progress !== null && (

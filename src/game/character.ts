@@ -390,6 +390,7 @@ export class GlbAnimator {
   private current: THREE.AnimationAction | null = null;
   private wasChasing = false;
   private jumpLeft = 0;
+  private parties = 0;
 
   constructor(root: THREE.Object3D, clips: THREE.AnimationClip[]) {
     this.mixer = new THREE.AnimationMixer(root);
@@ -434,7 +435,7 @@ export class GlbAnimator {
 
     if (want !== this.state) {
       if (want === 'jump') this.play('jump', jumpAction, true);
-      else if (want === 'celebrate') this.play('celebrate', jumpAction);
+      else if (want === 'celebrate') this.play('celebrate', this.parties++ % 2 ? this.get('Clap', 'Capoeira', 'Jump') : this.get('Capoeira', 'Jump'));
       else if (want === 'run') this.play('run', this.get('Run'));
       else if (want === 'walk') this.play('walk', this.get('SlowRun', 'Run'));
       else this.play('idle', this.get('StartWalking', 'SlowRun'));

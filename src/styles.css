@@ -926,3 +926,29 @@ button.toggle.on {
 .touch-device .clue img {
   height: 64vh;
 }
+
+/* gravação do vlog na lembrança */
+.rec {
+  position: fixed;
+  top: calc(13vh + 14px);
+  left: 26px;
+  z-index: 7;
+  font: 700 1.05rem ui-monospace, Menlo, monospace;
+  color: #fff;
+  text-shadow: 0 0 5px #000;
+}
+.rec b {
+  color: #ff2b2b;
+  animation: rec-blink 1s steps(2, jump-none) infinite;
+}
+@keyframes rec-blink {
+  to {
+    opacity: 0;
+  }
+}
+/* no celular vai para a faixa preta, longe das instruções */
+.touch-device .rec {
+  top: 12px;
+  left: calc(16px + env(safe-area-inset-left));
+  font-size: 0.85rem;
+}

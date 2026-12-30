@@ -1,5 +1,6 @@
 {
   "models": {
-    "peruano": "models/matlouz-peruano.glb"
+    "peruano": "models/matlouz-peruano.glb",
+    "duende": "models/matlouz-duende.glb"
   }
 }

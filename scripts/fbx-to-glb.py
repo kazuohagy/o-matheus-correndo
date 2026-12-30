@@ -5,7 +5,7 @@ Uso (Blender 4.4+):
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup \
       -P scripts/fbx-to-glb.py -- <pasta_com_fbx> <saida.glb> [proporcao_decimate] [textura_px] [qualidade_jpeg]
 
-Espera na pasta: Run.fbx, Slow Run*.fbx, Start Walking.fbx, Standing Jump*.fbx
+Espera na pasta: Run.fbx, Slow Run*.fbx, Start Walking.fbx, Standing Jump*.fbx (e, se houver, Capoeira.fbx, Sitting Clap.fbx e Jump From Wall.fbx)
 O primeiro (Run.fbx) fornece malha + esqueleto; dos outros só as animações são usadas.
 """
 import bpy, sys, os, glob
@@ -28,6 +28,10 @@ CLIPS = [
     ('StartWalking', find('Start Walking*.fbx')),
     ('Jump', find('Standing Jump*.fbx')),
 ]
+# opcionais do duende: comemorações e pulo do muro na lembrança
+for name, pattern in (('Capoeira', 'Capoeira*.fbx'), ('Clap', 'Sitting Clap*.fbx'), ('JumpWall', 'Jump From Wall*.fbx')):
+    if glob.glob(os.path.join(src_dir, pattern)):
+        CLIPS.append((name, find(pattern)))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.scene.render.fps = 30
@@ -70,12 +74,13 @@ print(f'[fbx] faces antes: {len(main_mesh.data.polygons)}')
 bpy.context.view_layer.objects.active = main_mesh
 for o in bpy.context.view_layer.objects:
     o.select_set(o == main_mesh)
-dec = main_mesh.modifiers.new('Decimate', 'DECIMATE')
-dec.ratio = ratio
-dec.use_symmetry = False
-dec.use_collapse_triangulate = True
-bpy.ops.object.modifier_move_to_index(modifier='Decimate', index=0)
-bpy.ops.object.modifier_apply(modifier='Decimate')
+if ratio < 1:
+    dec = main_mesh.modifiers.new('Decimate', 'DECIMATE')
+    dec.ratio = ratio
+    dec.use_symmetry = False
+    dec.use_collapse_triangulate = True
+    bpy.ops.object.modifier_move_to_index(modifier='Decimate', index=0)
+    bpy.ops.object.modifier_apply(modifier='Decimate')
 print(f'[fbx] faces depois: {len(main_mesh.data.polygons)}')
 
 # --- texturas (4096 original -> tex_size)

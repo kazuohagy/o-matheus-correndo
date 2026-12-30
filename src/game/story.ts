@@ -55,17 +55,28 @@ export const INTRO_SECS = 17;
 export const FLASHBACK = {
   corrida: {
     card: 'UMA LEMBRANÇA DO MATLOUZ',
-    caption: 'Rio de Janeiro. A turma foi no bondinho, e do nada o Matheus saiu correndo.',
-    hint: 'CORRE! Segure W + Shift · A e D desviam dos cocos',
+    caption: 'Rio de Janeiro. A turma estava gravando um vlog, indo pro bondinho. O Matheus vinha lá atrás.',
+    shout: 'Ó o Matheus correndo!',
+    jason: 'Jason: Ó o Matheus correndo!',
+    chase: 'Do nada. Ninguém sabe por quê.',
+    arrived: 'Ele ficou lá na frente, como se nada tivesse acontecido.',
+    hint: 'FILMA ELE! Segure W + Shift · A e D desviam dos cocos',
   },
   bondinho: {
     card: 'O BONDINHO',
     caption: 'Lá em cima, o Matheus ouviu uma flauta. Ninguém mais ouviu.',
     hint: 'O vento está forte! A e D equilibram a cabine',
   },
+  muro: {
+    card: 'O MURO GIGANTE',
+    caption: 'Outro dia, a flauta tocou de novo. Vinha de trás do muro de uma casa abandonada.',
+    hint: 'Segure W para chegar ao muro',
+    jumped: 'E o Matheus pulou! O muro inteiro! Ninguém acredita até hoje.',
+    after: 'Segure W para chegar à porta da casa',
+  },
   altar: {
     card: 'ANOS DEPOIS...',
-    caption: 'Peru. Era a mesma flauta que ele ouviu no Rio.',
+    caption: 'Peru. Era a mesma flauta do bondinho e da casa abandonada.',
     after: 'A porta sumiu. E ali, onde não tinha nada, apareceu um poncho.',
     hint: 'Segure W para chegar ao altar',
   },
