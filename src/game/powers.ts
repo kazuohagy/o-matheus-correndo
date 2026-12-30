@@ -336,46 +336,5 @@ export class SaiyanAura {
   }
 }
 
-/** aura em primeira pessoa: chamas douradas subindo nas bordas da visão */
-export class FirstPersonAura {
-  root = new THREE.Group();
-  private flames: THREE.Sprite[] = [];
-  private seeds: number[] = [];
-  private time = 0;
-  strength = 0;
-
-  constructor() {
-    for (let i = 0; i < 34; i++) {
-      const s = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: flameTex(), color: GOLD, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true, toneMapped: false, fog: false }),
-      );
-      s.renderOrder = 20;
-      this.flames.push(s);
-      this.seeds.push(Math.random());
-      this.root.add(s);
-    }
-    this.root.visible = false;
-  }
-
-  update(dt: number) {
-    this.root.visible = this.strength > 0.01;
-    if (!this.root.visible) return;
-    this.time += dt;
-    this.flames.forEach((f, i) => {
-      const s = this.seeds[i];
-      const t = (this.time * (1.1 + s * 0.8) + s * 7) % 1;
-      // espalhadas pelas bordas da tela (perto da câmera)
-      const side = i % 3 === 0 ? -1 : i % 3 === 1 ? 1 : (s - 0.5) * 2;
-      const bottom = i % 3 === 2;
-      const x = bottom ? side * 0.6 : side * (0.7 + s * 0.12);
-      const y = -0.5 + t * 1.05;
-      f.position.set(x, bottom ? -0.42 + t * 0.15 : y, -0.6);
-      const sc = (0.12 + (1 - t) * 0.1) * (0.7 + this.strength * 0.5);
-      f.scale.set(sc * 0.5, sc * 1.6, 1);
-      (f.material as THREE.SpriteMaterial).opacity = Math.sin(t * Math.PI) * 0.22 * this.strength;
-    });
-  }
-}
-
 export const KI_BLUE = BLUE;
 export const KI_GOLD = GOLD;

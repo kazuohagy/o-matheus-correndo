@@ -206,6 +206,12 @@ const FinalShader = {
       col = (col - 0.5) * 1.06 + 0.5;
       // vinheta
       col *= 1.0 - vignette * smoothstep(0.08, 0.55, r2 * 1.5);
+      // super saiyajin: energia dourada contornando a tela, mais forte nos cantos e ondulando como chama
+      vec2 b = abs(d) * 2.0;
+      float edge = pow(pow(b.x, 5.0) + pow(b.y, 5.0), 0.2);
+      float wave = sin(vUv.x * 17.0 + time * 4.3) * sin(vUv.y * 13.0 - time * 5.7) + 0.5 * sin((vUv.x - vUv.y) * 31.0 + time * 9.0);
+      float rim = smoothstep(0.78 - wave * 0.035, 1.1, edge);
+      col += mix(vec3(1.0, 0.62, 0.05), vec3(1.0, 0.86, 0.3), rim) * pow(rim, 1.4) * ssj * (2.6 + 0.25 * sin(time * 12.0));
       // granulação animada
       float n = rand(vUv * vec2(1920.0, 1080.0) + fract(time * 7.13));
       col += (n - 0.5) * grain * (0.7 + 0.6 * (1.0 - l));

@@ -821,3 +821,108 @@ button.toggle.on {
   color: #fff1cf;
   text-shadow: 0 0 6px #000, 1px 1px 2px #000;
 }
+
+.pl.away,
+.pl.away .st {
+  color: #a59a8c;
+}
+
+/* controles de toque */
+.touch {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.touch-look {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.stick {
+  position: absolute;
+  left: calc(22px + env(safe-area-inset-left));
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 235, 200, 0.4);
+  background: rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+.stick > div {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(255, 235, 200, 0.55);
+  pointer-events: none;
+}
+.tbtns {
+  position: absolute;
+  right: calc(18px + env(safe-area-inset-right));
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.tbtn {
+  min-width: 54px;
+  height: 54px;
+  padding: 0 12px;
+  border-radius: 27px;
+  border: 2px solid rgba(255, 235, 200, 0.45);
+  background: rgba(20, 8, 6, 0.6);
+  font-weight: 800;
+  touch-action: none;
+}
+.tbtn.main {
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  font-size: 1.5rem;
+}
+/* no celular o HUD encolhe e sai de baixo dos dedos */
+.touch-device .hud-tl {
+  top: 8px;
+  left: 10px;
+  zoom: 0.72;
+}
+.touch-device .hud-tr {
+  top: 8px;
+  right: 10px;
+  zoom: 0.72;
+}
+.touch-device .hud-bl {
+  left: 10px;
+  bottom: auto;
+  top: 100px;
+  width: 170px;
+  zoom: 0.72;
+}
+.touch-device .hud-br {
+  display: none;
+}
+.touch-device .message,
+.touch-device .diary-page {
+  font-size: 0.8rem;
+}
+.touch-device .diary-page {
+  bottom: 12px;
+  width: 40vw;
+}
+.touch-device .intro-bars p,
+.touch-device .flash-hint {
+  font-size: 0.95rem;
+}
+.touch-device .intro-bars span,
+.touch-device .flash {
+  display: none;
+}
+.touch-device .clue img {
+  height: 64vh;
+}

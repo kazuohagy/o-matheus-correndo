@@ -38,6 +38,8 @@ export interface PoseMsg {
   flash: boolean;
   running: boolean;
   interact: boolean;
+  /** ainda não está jogando: abertura, lembrança ou tela "clique para jogar" */
+  idle?: boolean;
   /** jogador está no modo invencível */
   inv?: boolean;
   /** poderes: [super saiyajin 0/1, carga do kamehameha 0..1, força do disparo 0..1] */
@@ -47,7 +49,7 @@ export interface PoseMsg {
 /** estado autoritativo enviado pelo host ~15x/s */
 export interface Snapshot {
   e: number; // tempo decorrido
-  /** [id, x, z, yaw, pitch, flags(1 lanterna | 2 correndo), status(0 vivo, 1 caído, 2 escapou), progresso de reviver] */
+  /** [id, x, z, yaw, pitch, flags(1 lanterna | 2 correndo | 4 saiyajin | 8 sem sinal | 16 ainda não está jogando), status(0 vivo, 1 caído, 2 escapou), progresso de reviver] */
   a: [string, number, number, number, number, number, number, number, number?, number?][];
   /** MatLouz: [x, z, yaw, velocidade, perseguindo 0/1, forma 0 peruano/1 duende, comemorando 0/1, atingido 0/1] */
   m: [number, number, number, number, number, number, number, number?];

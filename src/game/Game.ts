@@ -11,7 +11,7 @@ import type { Difficulty, GameResultMsg, LobbyPlayer, Net, NetMsg, PoseMsg, Snap
 import { glowSprite } from './textures';
 import { buildEnvironment, type BuiltEnvironment, type EnvAssets, type Quality } from './environment';
 import { PostFX } from './postfx';
-import { FirstPersonAura, KiBeam, SaiyanAura } from './powers';
+import { KiBeam, SaiyanAura } from './powers';
 
 export type Mode = 'solo' | 'host' | 'client';
 export type Status = 0 | 1 | 2; // vivo, caído, escapou
@@ -29,6 +29,8 @@ export interface GameConfig {
   invincible?: boolean;
   /** mostra a cena de abertura */
   intro?: boolean;
+  /** celular: controles de toque no lugar de teclado e mouse */
+  touch?: boolean;
   /** qualidade gráfica: alto (sombras, GTAO, MSAA) ou baixo */
   quality?: Quality;
 }
@@ -40,6 +42,8 @@ export interface HudPlayer {
   status: Status;
   isBot: boolean;
   isLocal: boolean;
+  /** por que o jogador está parado, se for o caso */
+  away: 'sem sinal' | 'entrando...' | null;
 }
 
 export interface HudState {
@@ -114,6 +118,10 @@ interface Actor {
   bot?: BotBrain;
   stamina: number;
   invincible: boolean;
+  /** segundos desde a última mensagem dele (no host) */
+  silence: number;
+  absent: boolean;
+  idle: boolean;
   /** poderes: super saiyajin, carga do kamehameha (0..1) e força do disparo (0..1) */
   ssj: boolean;
   kiCharge: number;
@@ -159,6 +167,8 @@ const DIARY_SECS = 11;
 const HOLD_R = 2.4;
 const HOLD_SECS = 2.5;
 const DOOR_R = 6;
+/** sem mensagens por este tempo, o jogador conta como ausente (fechou a aba, caiu a internet) */
+const ABSENT_SECS = 5;
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -213,7 +223,6 @@ export class Game {
     ssjFade: 0,
   };
   private localBeam = new KiBeam(undefined, { firstPerson: true });
-  private fpAura = new FirstPersonAura();
   private kiLights: THREE.PointLight[] = [];
   private auraLight: THREE.PointLight;
   private fovKick = 0;
@@ -361,7 +370,6 @@ export class Game {
     this.auraLight = new THREE.PointLight(0xffc840, 0, 8, 1.5);
     this.scene.add(this.auraLight);
     this.scene.add(this.localBeam.root);
-    this.camera.add(this.fpAura.root);
 
     this.buildLevel();
     this.mat = new MatLouzAvatar(assets);
@@ -618,6 +626,9 @@ export class Game {
         speed: 0,
         stamina: 1,
         invincible: isLocal && !!this.cfg.invincible,
+        silence: 0,
+        absent: false,
+        idle: false,
         ssj: false,
         kiCharge: 0,
         kiFire: 0,
@@ -651,11 +662,41 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- entrada
+  /** ainda não assumiu o controle do boneco */
+  private isIdle() {
+    return this.introT >= 0 || !!this.flash || (!this.locked && this.local.status === 0);
+  }
+
+  // ---------------------------------------------------------------- toque (celular)
+  /** controle: x para a direita, y para baixo, de -1 a 1; no limite, corre */
+  touchMove(x: number, y: number) {
+    const set = (code: string, on: boolean) => (on ? this.keys.add(code) : this.keys.delete(code));
+    set('KeyW', y < -0.35);
+    set('KeyS', y > 0.35);
+    set('KeyA', x < -0.35);
+    set('KeyD', x > 0.35);
+    set('ShiftLeft', Math.hypot(x, y) > 0.95);
+  }
+
+  touchLook(dx: number, dy: number) {
+    // o dedo anda menos que o mouse: mais sensível
+    this.turn(dx * 2.4, dy * 2.4);
+  }
+
+  touchKey(code: string, down: boolean) {
+    window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
+  }
+
   private requestLock = () => {
     this.audio.init();
     if (this.ended) return;
     if (this.local.status !== 0) {
       this.spectateIdx++;
+      return;
+    }
+    if (this.cfg.touch) {
+      // no celular não existe trava de mouse: começar a jogar é só tocar
+      this.setLocked(true);
       return;
     }
     const el = this.renderer.domElement as HTMLCanvasElement & { requestPointerLock(o?: unknown): Promise<void> | void };
@@ -672,20 +713,28 @@ export class Game {
   }
 
   private onLock = () => {
-    this.locked = document.pointerLockElement === this.renderer.domElement;
-    this.paused = this.cfg.mode === 'solo' && !this.locked && !this.ended && this.local.status === 0;
-    this.cb.onLockChange(this.locked);
+    if (!this.cfg.touch) this.setLocked(document.pointerLockElement === this.renderer.domElement);
   };
 
+  private setLocked(locked: boolean) {
+    this.locked = locked;
+    this.paused = this.cfg.mode === 'solo' && !this.locked && !this.ended && this.local.status === 0;
+    this.cb.onLockChange(this.locked);
+  }
+
   private onMouse = (e: MouseEvent) => {
+    if (this.locked && !this.cfg.touch) this.turn(e.movementX, e.movementY);
+  };
+
+  private turn(dx: number, dy: number) {
     if (this.flash) {
-      if (this.locked) this.flash.look(e.movementX, e.movementY);
+      this.flash.look(dx, dy);
       return;
     }
     if (!this.locked || this.local.status !== 0 || this.jumpT >= 0) return;
-    this.local.yaw -= e.movementX * 0.0022;
-    this.local.pitch = Math.max(-1.35, Math.min(1.35, this.local.pitch - e.movementY * 0.0022));
-  };
+    this.local.yaw -= dx * 0.0022;
+    this.local.pitch = Math.max(-1.35, Math.min(1.35, this.local.pitch - dy * 0.0022));
+  }
 
   private onKeyDown = (e: KeyboardEvent) => {
     this.keys.add(e.code);
@@ -950,10 +999,10 @@ export class Game {
     p.kiGlow = showLocal ? Math.max(l.kiCharge * 0.5, l.kiFire) : 0;
 
     // aura em primeira pessoa e luz dourada em volta
-    this.fpAura.strength = l.status === 0 ? p.ssjFade : 0;
-    this.fpAura.update(dt);
+    // em primeira pessoa a aura é o brilho dourado nas bordas da tela (postfx)
+    const aura = l.status === 0 ? p.ssjFade : 0;
     this.auraLight.position.set(l.x, 1.2, l.z);
-    this.auraLight.intensity = this.fpAura.strength * (3.5 + Math.sin(this.time * 17) * 0.6);
+    this.auraLight.intensity = aura * (3.5 + Math.sin(this.time * 17) * 0.6);
 
     // zoom do disparo
     this.fovKick = Math.max(0, this.fovKick - dt * 1.2);
@@ -1010,7 +1059,7 @@ export class Game {
 
   /** jogadores de pé que ainda estão no labirinto */
   private standing() {
-    return [...this.actors.values()].filter((a) => a.status === 0);
+    return [...this.actors.values()].filter((a) => a.status === 0 && !a.absent);
   }
 
   private atDoor(a: Actor) {
@@ -1149,7 +1198,7 @@ export class Game {
   /** host: solta o MatLouz quando todos terminaram */
   private updateMemoryHold() {
     if (!this.memoryHold) return;
-    const all = [...this.actors.values()].every((a) => this.memoryDone.has(a.id));
+    const all = [...this.actors.values()].every((a) => a.absent || this.memoryDone.has(a.id));
     if (!all && this.grace > 0) return;
     this.memoryHold = false;
     this.grace = 4;
@@ -1202,6 +1251,8 @@ export class Game {
         const a = this.actors.get(from);
         if (!a || a.status === 2) return;
         const p = msg.p;
+        a.silence = 0;
+        a.idle = !!p.idle;
         if (a.status === 0) {
           a.tx = p.x;
           a.tz = p.z;
@@ -1236,7 +1287,7 @@ export class Game {
   private makeSnapshot(): Snapshot {
     const a: Snapshot['a'] = [];
     for (const ac of this.actors.values())
-      a.push([ac.id, r2(ac.x), r2(ac.z), r2(ac.yaw), r2(ac.pitch), (ac.flash ? 1 : 0) | (ac.running ? 2 : 0) | (ac.ssj ? 4 : 0), ac.status, r2(ac.revive), r2(ac.kiCharge), r2(ac.kiFire)]);
+      a.push([ac.id, r2(ac.x), r2(ac.z), r2(ac.yaw), r2(ac.pitch), (ac.flash ? 1 : 0) | (ac.running ? 2 : 0) | (ac.ssj ? 4 : 0) | (ac.absent ? 8 : 0) | ((ac.isLocal ? this.isIdle() : ac.idle) ? 16 : 0), ac.status, r2(ac.revive), r2(ac.kiCharge), r2(ac.kiFire)]);
     const m = this.matS;
     return {
       e: r2(this.elapsed),
@@ -1271,6 +1322,8 @@ export class Game {
       a.flash = (flags & 1) !== 0;
       a.running = (flags & 2) !== 0;
       a.ssj = (flags & 4) !== 0;
+      a.absent = (flags & 8) !== 0;
+      a.idle = (flags & 16) !== 0;
       a.kiCharge = kc ?? 0;
       a.kiFire = kf ?? 0;
       a.status = status as Status;
@@ -1336,6 +1389,8 @@ export class Game {
       // atores remotos: interpola poses recebidas
       for (const a of this.actors.values()) {
         if (a.isLocal || a.isBot) continue;
+        a.silence += dt;
+        a.absent = a.silence > ABSENT_SECS;
         this.interpActor(a, dt);
       }
       if (!this.ended) {
@@ -1364,7 +1419,7 @@ export class Game {
       if (this.cfg.mode === 'host') this.cfg.net.broadcast({ t: 'snap', s: this.makeSnapshot() });
       else if (this.cfg.mode === 'client') {
         const l = this.local;
-        const p: PoseMsg = { x: r2(l.x), z: r2(l.z), yaw: r2(l.yaw), pitch: r2(l.pitch), flash: l.flash, running: l.running, interact: this.interactHeld, inv: l.invincible };
+        const p: PoseMsg = { x: r2(l.x), z: r2(l.z), yaw: r2(l.yaw), pitch: r2(l.pitch), flash: l.flash, running: l.running, interact: this.interactHeld, idle: this.isIdle(), inv: l.invincible };
         if (l.ssj || l.kiCharge > 0 || l.kiFire > 0) p.ki = [l.ssj ? 1 : 0, r2(l.kiCharge), r2(l.kiFire)];
         this.cfg.net.send({ t: 'pose', p });
       }
@@ -1519,7 +1574,7 @@ export class Game {
   private updateMatAI(dt: number) {
     const m = this.matS;
     const P = this.matParams();
-    const alive = [...this.actors.values()].filter((a) => a.status === 0);
+    const alive = this.standing();
     m.form = this.furyLevel() >= P.formThreshold ? 1 : 0;
 
     if (this.grace > 0) {
@@ -1806,7 +1861,7 @@ export class Game {
     const m = this.matS;
     const night = this.cfg.difficulty === 'pesadelo';
     for (const a of this.actors.values()) {
-      if (a.status !== 0) continue;
+      if (a.status !== 0 || a.absent) continue;
       // pego!
       if (this.grace <= 0 && m.state !== 'celebrate' && Math.hypot(a.x - m.x, a.z - m.z) < 1.05) {
         if (a.invincible) {
@@ -1871,7 +1926,7 @@ export class Game {
     // fim de jogo: nenhum humano ainda vivo
     const humans = [...this.actors.values()].filter((a) => !a.isBot);
     const localDownSolo = this.cfg.mode === 'solo' && this.local.status === 1;
-    if (localDownSolo || humans.every((a) => a.status !== 0)) {
+    if (localDownSolo || humans.every((a) => a.status !== 0 || a.absent)) {
       const all = [...this.actors.values()];
       const survivors = all.filter((a) => a.status === 2).map((a) => a.name);
       const caught = all.filter((a) => a.status !== 2).map((a) => a.name);
@@ -2035,6 +2090,13 @@ export class Game {
       a.avatar.root.position.set(a.x, 0, a.z);
       a.avatar.root.rotation.y = a.yaw + Math.PI;
       a.avatar.update(dt, a.speed, a.pitch, a.flash, a.status);
+      // câmera dentro do facho: visto por dentro, o cone vira um círculo escuro na tela
+      const beam = a.avatar.beam;
+      if (beam.visible) {
+        beam.updateWorldMatrix(true, false);
+        const c = beam.worldToLocal(this.tmpA.copy(this.camera.position));
+        if (c.z > -0.3 && c.z < 7.5 && Math.hypot(c.x, c.y) < 0.4 + (c.z / 7) * 1.6) beam.visible = false;
+      }
     }
 
     // símbolos
@@ -2180,6 +2242,7 @@ export class Game {
       status: a.status,
       isBot: a.isBot,
       isLocal: a.isLocal,
+      away: a.isLocal || a.isBot ? null : a.absent ? 'sem sinal' : a.idle ? 'entrando...' : null,
     }));
     const m = this.matS;
     const dist = Math.hypot(m.x - l.x, m.z - l.z);

@@ -4,6 +4,7 @@ import { Game, type GameConfig, type HudState } from './game/Game';
 import { loadEnvAssets, type EnvAssets, type Quality } from './game/environment';
 import { COLORS, Net, type Difficulty, type GameResultMsg, type LobbyPlayer, type NetMsg, type StartInfo } from './game/net';
 import { DIARY, ending, MIN_COOP_PLAYERS, OBJECTIVE, PROLOGUE } from './game/story';
+import { IS_TOUCH, TouchControls, touchText } from './TouchControls';
 import { PHOTO_DUENDE, PHOTO_PERUANO } from './game/textures';
 
 type Screen = 'loading' | 'menu' | 'lobby' | 'playing' | 'result';
@@ -47,7 +48,11 @@ export default function App() {
   const [pendingCfg, setPendingCfg] = useState<GameConfig | null>(null);
   const [envAssets, setEnvAssets] = useState<EnvAssets | null>(null);
   const [loadProgress, setLoadProgress] = useState(0);
-  const [quality, setQuality] = useState<Quality>(() => (localStorage.getItem('matlouz-graficos') === 'baixo' ? 'baixo' : 'alto'));
+  const [quality, setQuality] = useState<Quality>(() => {
+    const saved = localStorage.getItem('matlouz-graficos');
+    if (saved === 'alto' || saved === 'baixo') return saved;
+    return IS_TOUCH ? 'baixo' : 'alto';
+  });
   const qualityRef = useRef(quality);
   useEffect(() => {
     qualityRef.current = quality;
@@ -126,6 +131,7 @@ export default function App() {
       localId: 'local',
       localName: name,
       invincible,
+      touch: IS_TOUCH,
       quality,
       players: [{ id: 'local', name, color: COLORS[0] }],
     });
@@ -156,6 +162,7 @@ export default function App() {
       localId: net.myId,
       localName: name,
       invincible: invRef.current,
+      touch: IS_TOUCH,
       quality: qualityRef.current,
       players: info.players,
       net,
@@ -443,15 +450,25 @@ export default function App() {
       {screen === 'playing' && hud && !locked && (hud.paused || (hud.intro === null && !hud.flash)) && !hud.spectating && hud.players.find((p) => p.isLocal)?.status === 0 && (
         <div className="click-overlay" onClick={() => gameRef.current?.lock()}>
           <div>
-            <h2>{hud.paused && hud.elapsed > 0 ? 'PAUSADO' : 'CLIQUE PARA JOGAR'}</h2>
+            <h2>{hud.paused && hud.elapsed > 0 ? 'PAUSADO' : IS_TOUCH ? 'TOQUE PARA JOGAR' : 'CLIQUE PARA JOGAR'}</h2>
             {hud.symbols > 0 && <Diary pages={hud.symbols} />}
-            <p>Clique para controlar a câmera com o mouse</p>
-            <p className="controls">
-              <b>WASD</b> andar · <b>Shift</b> correr · <b>F</b> lanterna · <b>E</b> coletar/reviver
-            </p>
+            {IS_TOUCH ? (
+              <p>Controle à esquerda para andar (até o fim corre) · arraste à direita para olhar · vire o celular de lado</p>
+            ) : (
+              <>
+                <p>Clique para controlar a câmera com o mouse</p>
+                <p className="controls">
+                  <b>WASD</b> andar · <b>Shift</b> correr · <b>F</b> lanterna · <b>E</b> coletar/reviver
+                </p>
+              </>
+            )}
             <p className="tiny">Desligar a lanterna te deixa menos visível, mas você também enxerga menos…</p>
           </div>
         </div>
+      )}
+
+      {IS_TOUCH && screen === 'playing' && hud && (locked || hud.intro !== null || hud.flash || hud.spectating) && !hud.paused && (
+        <TouchControls game={() => gameRef.current} hud={hud} />
       )}
 
       {jumpscare > 0 && screen !== 'menu' && screen !== 'lobby' && <Jumpscare key={`js-${jumpscare}`} canvas={assets!.jumpscareCanvas} />}
@@ -493,7 +510,7 @@ function Hud({ hud }: { hud: HudState }) {
     <div className="hud">
       <div
         className={`vignette ${alertOn ? 'pulse' : ''}`}
-        style={{ boxShadow: `inset 0 0 ${80 + vignette * 160}px ${20 + vignette * 60}px rgba(200,0,0,${0.15 + vignette * 0.6})` }}
+        style={{ boxShadow: `inset 0 0 ${80 + vignette * 160}px ${20 + vignette * 60}px rgba(200,0,0,${(hud.power?.ssj ? 0 : 0.15) + vignette * 0.6})` }}
       />
       {alertOn && <div className="alert-text">Ó O MATHEUS CORRENDO!</div>}
 
@@ -520,12 +537,12 @@ function Hud({ hud }: { hud: HudState }) {
 
       <div className="hud-tr">
         {hud.players.map((p) => (
-          <div key={p.id} className={`pl s${p.status}`}>
+          <div key={p.id} className={`pl s${p.status} ${p.away ? 'away' : ''}`}>
             <span className="dot" style={{ background: p.color }} />
             {p.isBot ? '🤖 ' : ''}
             {p.name}
             {p.isLocal ? ' (você)' : ''}
-            <span className="st">{p.status === 0 ? 'vivo' : p.status === 1 ? 'caído' : 'escapou'}</span>
+            <span className="st">{p.away ? p.away : p.status === 0 ? 'vivo' : p.status === 1 ? 'caído' : 'escapou'}</span>
           </div>
         ))}
       </div>
@@ -590,7 +607,7 @@ function FlashbackHud({ f }: { f: NonNullable<HudState['flash']> }) {
     <>
       <div className="flash-vignette" />
       <div className="flash-hint">
-        {f.hint}
+        {IS_TOUCH ? touchText(f.hint) : f.hint}
         {f.progress !== null && (
           <div className="bar small">
             <div className="fill stamina" style={{ width: `${f.progress * 100}%` }} />
