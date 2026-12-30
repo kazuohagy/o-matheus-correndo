@@ -1,8 +1,18 @@
 # Ó o Matheus Correndo — Foge do MatLouz 🦙🎶
 
 Jogo de terror 3D em primeira pessoa para navegador, feito com **React + TypeScript + Three.js + Vite**.
-Você está preso num labirinto andino escuro. Encontre os **6 Símbolos Peruanos** para destrancar a
-**Porta de Saída** antes que o **MatLouz** (com poncho, chullo e flauta de pã) te pegue.
+O MatLouz sumiu no Peru, e você e seus amigos foram atrás dele. Junte as **6 peças do ritual** para prendê-lo de volta
+e abrir a **Porta de Saída** antes que ele (com poncho, chullo e flauta de pã) te pegue.
+
+## História
+
+O MatLouz tocou uma flauta de pã proibida num labirinto debaixo dos Andes e virou a coisa que caça quem entra lá.
+Cada peça do ritual revela uma página do diário dele. Quando o ritual começa a funcionar, ele vira duende de raiva.
+São três finais: todos escapam, alguém fica para trás ou ninguém escapa.
+
+A história é contada pelo cenário: uma cena de abertura de 17 s (Espaço pula), bilhetes e fotos nas paredes (E para ver),
+sussurros, a flauta ao longe e o diário narrado. A primeira peça abre uma **lembrança jogável** do MatLouz (correr até o
+bondinho, equilibrar a cabine e, anos depois, o altar); o MatLouz espera todos terminarem. Ao jogar de novo, a abertura e a lembrança não repetem. Todos os textos ficam em `src/game/story.ts`.
 
 ## Como rodar
 
@@ -17,9 +27,15 @@ Não precisa configurar nenhum asset manualmente.
 ## Modos
 
 - **Solo**: sozinho ou com 1 a 5 **bots aliados**, que exploram o mapa, coletam símbolos, fogem do MatLouz e revivem quem cair.
-- **Multiplayer cooperativo P2P (até 6)**: WebRTC via [PeerJS](https://peerjs.com/), usando o servidor de sinalização público e
+- **Multiplayer cooperativo P2P (2 a 6)**: WebRTC via [PeerJS](https://peerjs.com/), usando o servidor de sinalização público e
   gratuito (nada de servidor pago). Clique em **Criar sala**, copie o link `?sala=XXXX` e mande para os amigos.
   O host controla o MatLouz e a partida. Quem cai vira espectador e pode ser **revivido** por um aliado que segure **E** perto dele.
+
+### Regras do co-op
+
+- A partida só começa com pelo menos 2 jogadores na sala.
+- Os 2 **totens** (com anéis vermelhos) só saem com duas pessoas segurando **E** juntas. Se só uma estiver de pé, ela consegue sozinha.
+- Com as 6 peças, a **Porta de Saída** só abre quando todos os que estão de pé se reúnem nela. Quem está caído não conta.
 
 ## Controles
 
@@ -29,7 +45,8 @@ Não precisa configurar nenhum asset manualmente.
 | Mouse | olhar (Pointer Lock: clique na tela) |
 | Shift | correr (gasta estamina) |
 | F | ligar/desligar lanterna (desligada, o MatLouz te vê de mais perto) |
-| E | coletar símbolo / segurar para reviver aliado |
+| E | pegar peça / ver bilhete ou foto / segurar para puxar totem ou reviver aliado |
+| Espaço | pular a abertura |
 | M | mudo |
 | Q (segurar e soltar) | **Kamehameha**, só no modo invencível |
 | T | **Super Saiyajin** liga/desliga, só no modo invencível |
@@ -125,6 +142,10 @@ src/
   game/maze.ts       labirinto procedural com seed (salas, atalhos, becos), colisão, BFS
   game/character.ts  modelos do MatLouz (GLB ou fallback com fotos)
   game/audio.ts      áudio procedural
+  game/story.ts      enredo: prólogo, peças do ritual, diário e finais
+  game/intro.ts      cena de abertura
+  game/flashback.ts  lembrança jogável
+  game/clues.ts      bilhetes e fotos nas paredes
   game/net.ts        multiplayer P2P (PeerJS)
   game/powers.ts     efeitos do Kamehameha e da aura Super Saiyajin
   game/postfx.ts     pós-processamento (SSAO, neblina volumétrica, bloom, granulação)

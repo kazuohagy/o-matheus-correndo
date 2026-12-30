@@ -226,7 +226,8 @@ export class AudioEngine {
       this.fluteIdx++;
       const tempo = this.matChasing ? 0.17 : 0.34 - this.fury * 0.015;
       const dur = beats * tempo;
-      const audible = Math.max(0, 1 - this.matDist / 32);
+      // de longe ainda se ouve um fio da flauta, sempre do lado certo
+      const audible = Math.max(0.3, 1 - this.matDist / 32);
       if (audible > 0.01) {
         const semi = SCALE[Math.min(SCALE.length - 1, idx + (this.matChasing ? 2 : 0))];
         const detune = this.matChasing ? (Math.random() - 0.5) * 1.2 : 0;
@@ -572,7 +573,31 @@ export class AudioEngine {
     }
   }
 
-  speak(text: string, opts: { rate?: number; pitch?: number; force?: boolean } = {}) {
+  /** sussurro sem palavras: sílabas de sopro passando de um ouvido para o outro */
+  whisper(pan: number, gain = 0.09) {
+    if (!this.ctx) return;
+    let t = this.ctx.currentTime + 0.05;
+    const n = 5 + Math.floor(Math.random() * 5);
+    for (let i = 0; i < n; i++) {
+      const dur = 0.09 + Math.random() * 0.16;
+      const p = pan * (1 - (2 * i) / n);
+      this.noise(t, dur, 1400 + Math.random() * 900, 5, gain, p);
+      this.noise(t + 0.02, dur * 0.7, 3800 + Math.random() * 1800, 3, gain * 0.5, p);
+      t += dur + 0.02 + Math.random() * 0.07;
+    }
+  }
+
+  /** narração longa: falas soltas (não forçadas) esperam ela terminar */
+  narrate(text: string, opts: { rate?: number; pitch?: number; volume?: number } = {}) {
+    this.speak(text, { rate: 0.95, pitch: 0.55, ...opts, force: true });
+    this.lastSpeech = performance.now() + text.length * 75;
+  }
+
+  hush() {
+    if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+  }
+
+  speak(text: string, opts: { rate?: number; pitch?: number; volume?: number; force?: boolean } = {}) {
     if (typeof speechSynthesis === 'undefined' || this.muted) return;
     const now = performance.now();
     if (!opts.force && now - this.lastSpeech < 3500) return;
@@ -585,7 +610,7 @@ export class AudioEngine {
       if (voice) u.voice = voice;
       u.rate = opts.rate ?? 1.25;
       u.pitch = opts.pitch ?? 0.6;
-      u.volume = 1;
+      u.volume = opts.volume ?? 1;
       speechSynthesis.speak(u);
     } catch {
       /* sem voz disponível */

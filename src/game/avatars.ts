@@ -10,7 +10,7 @@ export class PlayerAvatar {
   private legs: THREE.Object3D[] = [];
   private phase = 0;
   private flashlightHolder = new THREE.Group();
-  private label: THREE.Sprite;
+  label: THREE.Sprite;
 
   constructor(name: string, color: string, isBot: boolean) {
     const col = new THREE.Color(color);

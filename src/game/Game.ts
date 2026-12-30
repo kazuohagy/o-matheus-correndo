@@ -3,6 +3,10 @@ import { AudioEngine } from './audio';
 import { PlayerAvatar } from './avatars';
 import { buildRig, MatLouzAvatar, animateRig, type CharacterAssets, type Rig } from './character';
 import { generateMaze, MazeWorld, mulberry32, TILE, WALL_H, type Tile } from './maze';
+import { placeClues, type Clue } from './clues';
+import { Flashback, FLASH_MAX, type FlashHud } from './flashback';
+import { introCaption, playIntro } from './intro';
+import { DIARY, DOOR_OPENED_COOP, DUO_PIECES, INTRO_LINES, INTRO_SECS, OBJECTIVE, PIECES, RAGE, RITUAL_DONE, RITUAL_DONE_COOP, WAITING_MEMORY, WHISPERS } from './story';
 import type { Difficulty, GameResultMsg, LobbyPlayer, Net, NetMsg, PoseMsg, Snapshot } from './net';
 import { glowSprite } from './textures';
 import { buildEnvironment, type BuiltEnvironment, type EnvAssets, type Quality } from './environment';
@@ -23,6 +27,8 @@ export interface GameConfig {
   net?: Net;
   /** modo invencível: o MatLouz não consegue pegar o jogador local */
   invincible?: boolean;
+  /** mostra a cena de abertura */
+  intro?: boolean;
   /** qualidade gráfica: alto (sombras, GTAO, MSAA) ou baixo */
   quality?: Quality;
 }
@@ -49,8 +55,18 @@ export interface HudState {
   spectating: string | null;
   elapsed: number;
   doorOpen: boolean;
+  /** co-op: quantos já estão na porta, com o ritual completo */
+  gather: { here: number; total: number } | null;
   flashlight: boolean;
   message: string | null;
+  /** página do diário recém-encontrada (1 a 6), enquanto está na tela */
+  diaryPage: number | null;
+  /** legenda da cena de abertura, enquanto ela passa */
+  intro: string | null;
+  /** lembrança jogável em andamento */
+  flash: FlashHud | null;
+  /** bilhete ou foto sendo visto de perto */
+  clue: { kind: Clue['kind']; text: string; image?: string } | null;
   paused: boolean;
   invincible: boolean;
   /** poderes (só no modo invencível) */
@@ -122,6 +138,9 @@ interface Symbol3D {
   z: number;
   group: THREE.Group;
   collected: boolean;
+  /** peça em dupla: progresso (0..1) e quantos estão segurando E */
+  hold: number;
+  helpers: number;
 }
 
 type MatState = 'idle' | 'patrol' | 'investigate' | 'chase' | 'search' | 'celebrate';
@@ -134,7 +153,12 @@ const EYE = 1.62;
 const WALK = 3.2;
 const RUN = 5.6;
 const BOT_NAMES = ['Quíron', 'Paçoca', 'Tainá', 'Bidu', 'Jurema'];
-const SYMBOL_NAMES = ['Relíquia da Lhama', 'Flauta de Pã Mística', 'Totem Andino'];
+/** segundos que a página do diário fica na tela */
+const DIARY_SECS = 11;
+/** co-op: distância para puxar uma peça e para contar como reunido na porta */
+const HOLD_R = 2.4;
+const HOLD_SECS = 2.5;
+const DOOR_R = 6;
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -219,6 +243,24 @@ export class Game {
   private hudT = 0;
   private netT = 0;
   private message: { text: string; t: number } | null = null;
+  private diaryT = 0;
+  /** cena de abertura: segundos decorridos, ou -1 quando não está passando */
+  private introT = -1;
+  private introLine = -1;
+  private introTurned = false;
+  /** boneco do jogador local, que só aparece na abertura */
+  private selfAvatar: PlayerAvatar | null = null;
+  private clues: Clue[] = [];
+  private reading: Clue | null = null;
+  private whisperT = 20;
+  /** lembrança jogável: toca uma vez, na primeira peça */
+  private flash: Flashback | null = null;
+  private flashSeen = false;
+  /** host: a partida espera todos terminarem a lembrança */
+  private memoryHold = false;
+  private memoryDone = new Set<string>();
+  /** peças já anunciadas na tela */
+  private announced = new Set<number>();
   private jumpT = -1;
   private ended = false;
   private finished = false;
@@ -254,6 +296,11 @@ export class Game {
     this.rnd = mulberry32(cfg.seed ^ 0x9e3779b9);
     this.world = new MazeWorld(generateMaze(cfg.seed));
     this.grace = cfg.difficulty === 'pesadelo' ? 4 : 7;
+    if (cfg.intro) {
+      this.introT = 0;
+      // no co-op cada um pode pular a sua abertura; o MatLouz espera a duração inteira
+      if (cfg.mode !== 'solo') this.grace += INTRO_SECS;
+    }
 
     // o antialias fica no render target do pós-processamento (MSAA)
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -352,7 +399,10 @@ export class Game {
     this.renderer.domElement.addEventListener('click', this.requestLock);
     this.audio.init();
     this.audio.loadCustom();
-    this.showMessage('Encontre os 6 Símbolos Peruanos e fuja pela Porta de Saída!', 5);
+    if (cfg.intro) {
+      this.selfAvatar = new PlayerAvatar(cfg.localName, this.local.color, false);
+      this.scene.add(this.selfAvatar.root);
+    } else this.showMessage(OBJECTIVE, 6);
     this.paused = cfg.mode === 'solo';
     if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = this; // gancho para testes
     this.raf = requestAnimationFrame(this.loop);
@@ -398,10 +448,25 @@ export class Game {
     this.world.data.symbols.forEach((tile, id) => {
       const c = this.world.center(tile);
       const group = this.makeSymbol(id % 3);
+      if (this.isDuo(id)) {
+        // dois anéis vermelhos: precisa de duas pessoas
+        for (const y of [0.78, 1.55]) {
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(0.42, 0.025, 8, 32),
+            new THREE.MeshStandardMaterial({ color: 0xff3a20, emissive: 0xff2a10, emissiveIntensity: 2 }),
+          );
+          ring.rotation.x = Math.PI / 2;
+          ring.position.y = y;
+          group.add(ring);
+        }
+      }
       group.position.set(c.x, 0, c.z);
       this.scene.add(group);
-      this.symbols.push({ id, tile, x: c.x, z: c.z, group, collected: false });
+      this.symbols.push({ id, tile, x: c.x, z: c.z, group, collected: false, hold: 0, helpers: 0 });
     });
+
+    // bilhetes e fotos nas paredes
+    this.clues = placeClues(this.scene, this.world, { peruano: this.assets.photos.peruano, duende: this.assets.resultCanvas }, this.cfg.seed, this.isCoop());
 
     // porta de saída
     const { tile, inner, dir } = this.world.data.door;
@@ -613,6 +678,10 @@ export class Game {
   };
 
   private onMouse = (e: MouseEvent) => {
+    if (this.flash) {
+      if (this.locked) this.flash.look(e.movementX, e.movementY);
+      return;
+    }
     if (!this.locked || this.local.status !== 0 || this.jumpT >= 0) return;
     this.local.yaw -= e.movementX * 0.0022;
     this.local.pitch = Math.max(-1.35, Math.min(1.35, this.local.pitch - e.movementY * 0.0022));
@@ -620,6 +689,16 @@ export class Game {
 
   private onKeyDown = (e: KeyboardEvent) => {
     this.keys.add(e.code);
+    if (this.introT >= 0) {
+      if (e.code === 'Space' && !this.paused) this.endIntro();
+      return;
+    }
+    if (this.flash) {
+      if (e.code === 'Space' && !this.paused) this.flash.finish();
+      if (e.code === 'KeyE' && !e.repeat) this.flash.press();
+      if (e.code === 'KeyM' && !e.repeat) this.audio.setMuted(!this.audio.muted);
+      return;
+    }
     if (e.code === 'KeyF' && !e.repeat) {
       this.local.flash = !this.local.flash;
       this.audio.footstep(false);
@@ -921,6 +1000,37 @@ export class Game {
     return this.symbols.filter((s) => s.collected).length;
   }
 
+  private isCoop() {
+    return this.cfg.mode !== 'solo';
+  }
+
+  private isDuo(id: number) {
+    return this.isCoop() && DUO_PIECES.includes(id);
+  }
+
+  /** jogadores de pé que ainda estão no labirinto */
+  private standing() {
+    return [...this.actors.values()].filter((a) => a.status === 0);
+  }
+
+  private atDoor(a: Actor) {
+    const c = this.world.center(this.world.data.door.inner);
+    return Math.hypot(a.x - c.x, a.z - c.z) < DOOR_R;
+  }
+
+  /** peças em dupla: precisa de dois segurando E; se só um estiver de pé, ele consegue sozinho */
+  private updateDuoPieces(dt: number) {
+    const standing = this.standing();
+    const need = Math.min(2, standing.length);
+    for (const s of this.symbols) {
+      if (s.collected || !this.isDuo(s.id)) continue;
+      s.helpers = standing.filter((a) => a.interact && Math.hypot(a.x - s.x, a.z - s.z) < HOLD_R).length;
+      if (need > 0 && s.helpers >= need) s.hold += dt / HOLD_SECS;
+      else s.hold = Math.max(0, s.hold - dt * 0.5);
+      if (s.hold >= 1) s.collected = true;
+    }
+  }
+
   private isAuthority() {
     return this.cfg.mode !== 'client';
   }
@@ -957,14 +1067,128 @@ export class Game {
     if (this.local.status !== 0 || this.ended) return;
     const s = this.nearestSymbol(this.local.x, this.local.z, 2.4);
     if (s) {
+      if (this.isDuo(s.id)) return; // segurar E: resolvido em updateDuoPieces
       if (this.isAuthority()) this.collect(s.id, this.local.id);
       else this.cfg.net?.send({ t: 'collect', id: s.id });
+      return;
     }
+    if (this.nearestDowned(this.local.x, this.local.z, 2, this.local.id)) return;
+    // bilhete ou foto: E abre e fecha
+    if (this.reading) this.reading = null;
+    else {
+      this.reading = this.nearestClue();
+      if (this.reading) this.audio.narrate(this.reading.text, { volume: 0.7, pitch: 0.8 });
+    }
+  }
+
+  private nearestClue(): Clue | null {
+    let best: Clue | null = null;
+    let bd = 2;
+    for (const c of this.clues) {
+      const d = Math.hypot(c.x - this.local.x, c.z - this.local.z);
+      if (d < bd) {
+        bd = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------- lembrança jogável
+  private startFlashback() {
+    this.flashSeen = true;
+    if (this.cfg.mode === 'host') {
+      // o MatLouz fica parado até todos voltarem (ou até o tempo máximo)
+      this.memoryHold = true;
+      this.grace = FLASH_MAX;
+      Object.assign(this.matS, { chasing: false, celebrate: false, path: [], speed: 0 });
+    }
+    // quem está caído não joga: só espera
+    if (this.local.status !== 0) {
+      this.reportMemoryDone();
+      return;
+    }
+    this.releaseCharge();
+    this.keys.clear();
+    this.interactHeld = this.local.interact = this.local.running = false;
+    this.local.speed = 0;
+    this.message = null;
+    this.flash = new Flashback(this.assets, this.env, this.audio);
+    this.renderer.domElement.style.filter = 'sepia(0.55) contrast(1.08)';
+  }
+
+  private updateFlashback(dt: number) {
+    const k = this.keys;
+    const left = k.has('KeyA') || k.has('ArrowLeft');
+    const right = k.has('KeyD') || k.has('ArrowRight');
+    this.flash!.update(dt, {
+      forward: k.has('KeyW') || k.has('ArrowUp'),
+      run: k.has('ShiftLeft') || k.has('ShiftRight'),
+      steer: (right ? 1 : 0) - (left ? 1 : 0),
+    });
+    if (this.flash!.done) this.endFlashback();
+  }
+
+  private endFlashback() {
+    this.flash?.dispose();
+    this.flash = null;
+    this.renderer.domElement.style.filter = '';
+    this.keys.clear();
+    this.pw.flash = 1;
+    this.reportMemoryDone();
+    // um respiro para se situar de novo no labirinto
+    if (this.cfg.mode === 'solo') this.grace = Math.max(this.grace, 3);
+    this.openDiary(this.collectedCount());
+  }
+
+  private reportMemoryDone() {
+    if (this.cfg.mode === 'client') this.cfg.net?.send({ t: 'memoryDone' });
+    else this.memoryDone.add(this.local.id);
+  }
+
+  /** host: solta o MatLouz quando todos terminaram */
+  private updateMemoryHold() {
+    if (!this.memoryHold) return;
+    const all = [...this.actors.values()].every((a) => this.memoryDone.has(a.id));
+    if (!all && this.grace > 0) return;
+    this.memoryHold = false;
+    this.grace = 4;
+  }
+
+  /** mostra e narra a página do diário */
+  private openDiary(page: number) {
+    this.diaryT = DIARY_SECS;
+    this.reading = null;
+    const text = DIARY[page - 1];
+    if (text) setTimeout(() => this.running && !this.ended && !this.flash && this.audio.narrate(text), 700);
+  }
+
+  // ---------------------------------------------------------------- cena de abertura
+  private updateIntro(dt: number) {
+    this.introT += dt;
+    const line = INTRO_LINES.filter((l) => this.introT >= l.at).length - 1;
+    if (line > this.introLine) {
+      this.introLine = line;
+      this.audio.narrate(INTRO_LINES[line].text, { rate: 1, pitch: 0.5 });
+    }
+    if (this.introT >= INTRO_SECS) this.endIntro();
+  }
+
+  private endIntro() {
+    if (this.introT < 0) return;
+    this.introT = -1;
+    this.audio.hush();
+    this.selfAvatar?.dispose();
+    this.selfAvatar = null;
+    this.mat.root.visible = true;
+    for (const a of this.actors.values()) if (a.avatar) a.avatar.root.visible = a.avatar.label.visible = true;
+    this.keys.clear();
+    this.showMessage(OBJECTIVE, 6);
   }
 
   private collect(id: number, by: string) {
     const s = this.symbols[id];
-    if (!s || s.collected) return;
+    if (!s || s.collected || this.isDuo(id)) return;
     const a = this.actors.get(by);
     if (!a || a.status !== 0) return;
     if (Math.hypot(a.x - s.x, a.z - s.z) > 3.5) return;
@@ -993,6 +1217,8 @@ export class Game {
         a.kiFire = p.ki?.[2] ?? 0;
       } else if (msg.t === 'collect') {
         this.collect(msg.id, from);
+      } else if (msg.t === 'memoryDone') {
+        this.memoryDone.add(from);
       } else if (msg.t === 'lobbyReturn') {
         // jogador saiu
         const a = this.actors.get(from);
@@ -1018,6 +1244,7 @@ export class Game {
       m: [r2(m.x), r2(m.z), r2(m.yaw), r2(m.speed), m.chasing ? 1 : 0, m.form, m.celebrate ? 1 : 0, m.hitT > 0 ? 1 : 0],
       c: this.symbols.filter((s) => s.collected).map((s) => s.id),
       d: this.world.doorOpen ? 1 : 0,
+      h: this.symbols.filter((s) => !s.collected && (s.hold > 0 || s.helpers > 0)).map((s) => [s.id, r2(s.hold), s.helpers]),
       end: this.endSent ?? undefined,
     };
   }
@@ -1056,7 +1283,12 @@ export class Game {
     m.celebrate = s.m[6] === 1;
     m.hitT = s.m[7] === 1 ? 0.3 : 0;
     const set = new Set(s.c);
-    for (const sym of this.symbols) sym.collected = set.has(sym.id);
+    for (const sym of this.symbols) {
+      sym.collected = set.has(sym.id);
+      const h = s.h?.find(([id]) => id === sym.id);
+      sym.hold = h?.[1] ?? 0;
+      sym.helpers = h?.[2] ?? 0;
+    }
     this.world.doorOpen = s.d === 1;
     if (s.end && !this.ended) this.finish(s.end);
   }
@@ -1080,8 +1312,24 @@ export class Game {
 
   private step(dt: number) {
     const auth = this.isAuthority();
-    if (auth && !this.ended) this.elapsed += dt;
-    if (this.local.status === 0 && this.jumpT < 0) this.updateLocal(dt);
+    if (auth && !this.ended && this.introT < 0 && !this.flash) this.elapsed += dt;
+    if (this.introT >= 0) {
+      this.updateIntro(dt);
+      // no solo o jogo só começa depois da abertura; no co-op a rede precisa continuar
+      if (this.cfg.mode === 'solo') {
+        this.applyEffects(dt);
+        this.updateVisuals(dt);
+        this.pushHud(dt, false);
+        return;
+      }
+    } else if (this.flash) {
+      this.updateFlashback(dt);
+      if (this.cfg.mode === 'solo') {
+        this.applyEffects(dt);
+        this.pushHud(dt, false);
+        return;
+      }
+    } else if (this.local.status === 0 && this.jumpT < 0) this.updateLocal(dt);
     this.updatePowers(dt);
 
     if (auth) {
@@ -1092,6 +1340,7 @@ export class Game {
       }
       if (!this.ended) {
         for (const a of this.actors.values()) if (a.bot && a.status === 0) this.updateBot(a, dt);
+        this.updateMemoryHold();
         this.updateMatAI(dt);
         this.applyBeamHits(dt);
         this.updateRules(dt);
@@ -1125,6 +1374,10 @@ export class Game {
 
   /** renderiza com pós-processamento; atualiza velas e neblina volumétrica */
   private renderFrame(dt: number) {
+    if (this.flash) {
+      this.flash.render(this.renderer, this.camera.aspect);
+      return;
+    }
     this.built.update(dt, this.time, this.camera.position);
     // a cada 0,4s, as luzes de vela vão para as velas mais próximas
     this.candleT -= dt;
@@ -1608,7 +1861,12 @@ export class Game {
       }
     }
     // porta
-    if (!this.world.doorOpen && this.collectedCount() >= 6) this.world.doorOpen = true;
+    if (this.isCoop()) this.updateDuoPieces(dt);
+    if (!this.world.doorOpen && this.collectedCount() >= 6) {
+      // no co-op a porta só abre com todos os que estão de pé reunidos nela
+      const standing = this.standing();
+      if (!this.isCoop() || (standing.length > 0 && standing.every((a) => this.atDoor(a)))) this.world.doorOpen = true;
+    }
 
     // fim de jogo: nenhum humano ainda vivo
     const humans = [...this.actors.values()].filter((a) => !a.isBot);
@@ -1656,18 +1914,31 @@ export class Game {
 
     if (collected > this.prevCollected) {
       this.audio.collect();
-      const name = SYMBOL_NAMES[(collected - 1) % 3];
-      if (collected < 6) {
-        this.showMessage(`Símbolo Peruano coletado: ${name} (${collected}/6) — o MatLouz ficou mais rápido!`, 3.5);
-        if (collected === this.matParams().formThreshold) this.audio.speak('Agora eu virei duende!', { pitch: 0.3, rate: 1 });
+      const names: string[] = [];
+      for (const s of this.symbols)
+        if (s.collected && !this.announced.has(s.id)) {
+          this.announced.add(s.id);
+          names.push(PIECES[s.id]);
+        }
+      // a primeira peça abre a lembrança jogável; a página do diário vem depois dela
+      const memory = !!this.cfg.intro && !this.flashSeen;
+      if (!memory && !this.flash) this.openDiary(collected);
+      const threshold = this.matParams().formThreshold;
+      if (collected >= DIARY.length) {
+        this.showMessage(this.isCoop() ? RITUAL_DONE_COOP : RITUAL_DONE, 6);
+      } else if (this.prevCollected < threshold && collected >= threshold) {
+        this.showMessage(RAGE, 5);
       } else {
-        this.showMessage('6/6! A PORTA DE SAÍDA ABRIU! O MATLOUZ ESTÁ EM FÚRIA MÁXIMA! CORRE!', 5);
+        this.showMessage(`Peça do ritual: ${names.join(' e ')} (${collected}/6). O MatLouz ficou mais rápido!`, 3.5);
       }
+      if (memory) this.startFlashback();
     }
     this.prevCollected = collected;
     if (this.world.doorOpen && !this.prevDoor) {
       this.audio.doorOpen();
-      setTimeout(() => this.audio.speak('A porta abriu! Corre que o Matheus tá vindo!', { force: true, pitch: 1, rate: 1.3 }), 900);
+      if (this.isCoop()) this.showMessage(DOOR_OPENED_COOP, 5);
+      // no solo a porta abre junto com a última página: deixa o diário terminar
+      setTimeout(() => this.running && !this.ended && this.audio.speak('A porta abriu! Corre que o Matheus tá vindo!', { force: true, pitch: 1, rate: 1.3 }), this.isCoop() ? 900 : 9500);
     }
     this.prevDoor = this.world.doorOpen;
 
@@ -1704,7 +1975,19 @@ export class Game {
       this.audio.matStep(dist, pan);
     }
     const danger = this.local.status === 0 ? Math.max(m.chasing ? 0.75 : 0, Math.max(0, 1 - dist / 18)) : 0.2;
-    this.audio.update({ danger, matDist: dist, matPan: pan, chasing: m.chasing, fury: collected });
+    const intro = this.introT >= 0 || !!this.flash;
+    this.audio.update({ danger, matDist: intro ? 14 : dist, matPan: intro ? 0 : pan, chasing: m.chasing, fury: collected });
+    // sussurros de vez em quando, nunca durante perseguição, leitura ou narração
+    if (!intro && !this.ended && this.local.status === 0) {
+      this.whisperT -= dt;
+      if (this.whisperT <= 0 && !m.chasing && !this.reading && this.diaryT <= 0) {
+        this.whisperT = 16 + Math.random() * 18;
+        this.audio.whisper(Math.random() < 0.5 ? -0.9 : 0.9);
+        if (Math.random() < 0.5) this.audio.speak(WHISPERS[Math.floor(Math.random() * WHISPERS.length)], { volume: 0.3, pitch: 0.2, rate: 0.8 });
+      }
+    }
+    if (this.reading && Math.hypot(this.reading.x - this.local.x, this.reading.z - this.local.z) > 2.6) this.reading = null;
+    this.diaryT = Math.max(0, this.diaryT - dt);
     if (this.message) {
       this.message.t -= dt;
       if (this.message.t <= 0) this.message = null;
@@ -1775,9 +2058,11 @@ export class Game {
     this.doorPanel.position.y += (targetY - this.doorPanel.position.y) * (1 - Math.exp(-dt * 1.2));
     const em = this.exitGlow.material as THREE.MeshBasicMaterial;
     em.opacity += ((this.world.doorOpen ? 1 : 0) - em.opacity) * (1 - Math.exp(-dt * 2));
-    this.doorLight.color.setHex(this.world.doorOpen ? 0xfff2c0 : 0xff3020);
-    this.doorLight.intensity = this.world.doorOpen ? 14 + Math.sin(this.time * 6) * 3 : 2 + collected * 0.6;
-    this.doorLight.distance = this.world.doorOpen ? 22 : 10;
+    // com o ritual completo a luz já chama os jogadores, mesmo antes de a porta abrir
+    const lit = this.world.doorOpen || collected >= 6;
+    this.doorLight.color.setHex(lit ? 0xfff2c0 : 0xff3020);
+    this.doorLight.intensity = lit ? 14 + Math.sin(this.time * 6) * 3 : 2 + collected * 0.6;
+    this.doorLight.distance = lit ? 22 : 10;
 
     // neblina mais vermelha a cada símbolo
     const t = collected / 6;
@@ -1834,6 +2119,28 @@ export class Game {
     const jumping = this.jumpT >= 0 && this.jumpT < 1.4;
     this.flashlight.intensity = jumping ? 2.5 * (0.6 + Math.random() * 0.4) : local.flash && local.status === 0 ? 14 * flick : 0;
     this.updatePowerVisuals(dt);
+    if (this.introT >= 0) this.renderIntro(dt);
+  }
+
+  /** a abertura toma conta da câmera e do elenco por cima do estado normal do jogo */
+  private renderIntro(dt: number) {
+    const cast = [...this.actors.values()].map((a) => a.avatar ?? this.selfAvatar).filter((a): a is PlayerAvatar => !!a);
+    const [sx, sz] = this.world.data.spawn;
+    const c = this.world.center(this.world.data.spawn);
+    const yaw = this.bestYaw(this.world.data.spawn);
+    const dx = Math.round(-Math.sin(yaw));
+    const dz = Math.round(-Math.cos(yaw));
+    let len = 0;
+    while (len < 20 && !this.world.solidTile(sx + dx * (len + 1), sz + dz * (len + 1))) len++;
+    const { turned } = playIntro(
+      { camera: this.camera, x: c.x, z: c.z, yaw, len, cast, mat: this.mat.root, matGlow: this.matGlow, flashlight: this.flashlight },
+      this.introT,
+      dt,
+    );
+    if (turned && !this.introTurned) {
+      this.introTurned = true;
+      this.audio.chaseSting();
+    }
   }
 
   private pushHud(dt: number, paused: boolean) {
@@ -1846,10 +2153,20 @@ export class Game {
     if (l.status === 0) {
       const s = this.nearestSymbol(l.x, l.z, 2.4);
       const d = this.nearestDowned(l.x, l.z, 2, l.id);
-      if (s) prompt = `[E] Coletar ${SYMBOL_NAMES[s.id % 3]}`;
+      const gather = this.isCoop() && this.collectedCount() >= 6 && !this.world.doorOpen && this.atDoor(l);
+      if (s && this.isDuo(s.id)) {
+        progress = s.hold;
+        prompt =
+          this.standing().length < 2
+            ? `Segure [E] para puxar ${PIECES[s.id]}`
+            : `Segurem [E] juntos para puxar ${PIECES[s.id]} (${Math.min(2, s.helpers)}/2)`;
+      } else if (s) prompt = `[E] Pegar ${PIECES[s.id]}`;
+      else if (gather) prompt = 'Esperem todos chegarem à porta';
       else if (d) {
         prompt = `Segure [E] para reviver ${d.name}`;
         progress = d.revive;
+      } else if (!this.reading && this.nearestClue()) {
+        prompt = this.nearestClue()!.kind === 'foto' ? '[E] Ver foto' : '[E] Ler bilhete';
       } else if (this.world.doorOpen) {
         const dc = this.world.center(this.world.data.door.tile);
         if (Math.hypot(dc.x - l.x, dc.z - l.z) < 6) prompt = 'Atravesse a PORTA DE SAÍDA!';
@@ -1879,8 +2196,16 @@ export class Game {
       spectating: l.status !== 0 && this.cfg.mode !== 'solo' && view !== l ? view.name : null,
       elapsed: this.elapsed,
       doorOpen: this.world.doorOpen,
+      gather:
+        this.isCoop() && this.collectedCount() >= 6 && !this.world.doorOpen
+          ? { here: this.standing().filter((a) => this.atDoor(a)).length, total: this.standing().length }
+          : null,
       flashlight: l.flash,
-      message: this.message?.text ?? (this.grace > 0 && this.isAuthority() ? `O MatLouz acorda em ${Math.ceil(this.grace)}...` : null),
+      message: this.message?.text ?? (this.memoryHold ? WAITING_MEMORY : this.grace > 0 && this.isAuthority() ? `O MatLouz acorda em ${Math.ceil(this.grace)}...` : null),
+      diaryPage: this.diaryT > 0 ? this.collectedCount() : null,
+      intro: this.introT >= 0 ? introCaption(this.introT) : null,
+      flash: this.flash?.hud() ?? null,
+      clue: this.reading,
       paused,
       invincible: l.invincible,
       power: l.invincible
@@ -1912,10 +2237,13 @@ export class Game {
     document.removeEventListener('mousemove', this.onMouse);
     document.removeEventListener('pointerlockchange', this.onLock);
     if (document.pointerLockElement) document.exitPointerLock();
+    // o listener já saiu: avisa a tela, senão a próxima partida nasce pausada e sem o "clique para jogar"
+    this.cb.onLockChange(false);
     this.audio.kiChargeStop();
     this.audio.dispose();
     this.post.dispose();
     this.localBeam.dispose();
+    this.flash?.dispose();
     for (const a of this.actors.values()) a.kiFx?.beam.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;

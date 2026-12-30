@@ -14,6 +14,8 @@ export interface StartInfo {
   seed: number;
   difficulty: Difficulty;
   players: LobbyPlayer[];
+  /** mostra a cena de abertura */
+  intro?: boolean;
 }
 
 export type NetMsg =
@@ -24,6 +26,8 @@ export type NetMsg =
   | { t: 'pose'; p: PoseMsg }
   | { t: 'snap'; s: Snapshot }
   | { t: 'collect'; id: number }
+  /** o jogador terminou (ou pulou) a lembrança */
+  | { t: 'memoryDone' }
   | { t: 'lobbyReturn' };
 
 export interface PoseMsg {
@@ -49,6 +53,8 @@ export interface Snapshot {
   m: [number, number, number, number, number, number, number, number?];
   c: number[]; // ids dos símbolos coletados
   d: number; // porta aberta 0/1
+  /** peças em dupla sendo puxadas: [id, progresso 0..1, quantos estão segurando] */
+  h?: [number, number, number][];
   end?: GameResultMsg;
 }
 

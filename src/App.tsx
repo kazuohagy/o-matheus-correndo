@@ -3,6 +3,7 @@ import { loadCharacterAssets, type CharacterAssets } from './game/character';
 import { Game, type GameConfig, type HudState } from './game/Game';
 import { loadEnvAssets, type EnvAssets, type Quality } from './game/environment';
 import { COLORS, Net, type Difficulty, type GameResultMsg, type LobbyPlayer, type NetMsg, type StartInfo } from './game/net';
+import { DIARY, ending, MIN_COOP_PLAYERS, OBJECTIVE, PROLOGUE } from './game/story';
 import { PHOTO_DUENDE, PHOTO_PERUANO } from './game/textures';
 
 type Screen = 'loading' | 'menu' | 'lobby' | 'playing' | 'result';
@@ -121,6 +122,7 @@ export default function App() {
       seed: (Math.random() * 2 ** 31) | 0,
       difficulty,
       bots,
+      intro: true,
       localId: 'local',
       localName: name,
       invincible,
@@ -150,6 +152,7 @@ export default function App() {
       seed: info.seed,
       difficulty: info.difficulty,
       bots: 0,
+      intro: info.intro,
       localId: net.myId,
       localName: name,
       invincible: invRef.current,
@@ -211,10 +214,15 @@ export default function App() {
     }
   };
 
-  const hostStart = () => {
+  const hostStart = (intro = true) => {
     const net = netRef.current;
     if (!net) return;
-    const info: StartInfo = { seed: (Math.random() * 2 ** 31) | 0, difficulty, players: net.players };
+    if (net.players.length < MIN_COOP_PLAYERS) {
+      // alguém saiu entre uma partida e outra: volta para esperar no lobby
+      hostBackToLobby();
+      return;
+    }
+    const info: StartInfo = { seed: (Math.random() * 2 ** 31) | 0, difficulty, players: net.players, intro };
     net.startGame(info);
     beginMp(net, info);
   };
@@ -229,8 +237,8 @@ export default function App() {
 
   const playAgain = () => {
     if (!lastConfig) return;
-    if (lastConfig.mode === 'solo') startGame({ ...lastConfig, seed: (Math.random() * 2 ** 31) | 0 });
-    else if (isHost) hostStart();
+    if (lastConfig.mode === 'solo') startGame({ ...lastConfig, intro: false, seed: (Math.random() * 2 ** 31) | 0 });
+    else if (isHost) hostStart(false);
   };
 
   const roomLink = useMemo(() => `${location.origin}${location.pathname}?sala=${roomCode}`, [roomCode]);
@@ -248,6 +256,8 @@ export default function App() {
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
+
+  const end = ending(result?.win ?? false, result?.caught.length ?? 0);
 
   // ------------------------------------------------------------ render
   if (screen === 'loading')
@@ -271,8 +281,8 @@ export default function App() {
             </h1>
             <h2 className="subtitle">FOGE DO MATLOUZ</h2>
             <p className="lore">
-              Você está preso num labirinto andino. Ache os <b>6 Símbolos Peruanos</b> para destrancar a <b>Porta de Saída</b>…
-              antes que o MatLouz, com sua flauta de pã, te encontre.
+              O MatLouz sumiu no Peru. Você e seus amigos foram atrás dele e acharam a coisa que ele virou. Junte as <b>6 peças do
+              ritual</b> para prendê-lo de volta e abrir a <b>Porta de Saída</b>, antes que a flauta de pã chegue perto.
             </p>
 
             <label className="field">
@@ -329,7 +339,7 @@ export default function App() {
             </div>
 
             <div className="card">
-              <h3>Multiplayer Cooperativo (até 6, P2P grátis)</h3>
+              <h3>Multiplayer Cooperativo (2 a 6, P2P grátis)</h3>
               <button className="big" disabled={netBusy} onClick={createRoom}>
                 {netBusy ? 'Conectando…' : 'Criar sala'}
               </button>
@@ -368,6 +378,7 @@ export default function App() {
               <input readOnly value={roomLink} onFocus={(e) => e.target.select()} />
               <button onClick={copyLink}>{copied ? 'Copiado!' : 'Copiar link'}</button>
             </div>
+            <Prologue />
             <div className="card">
               <h3>Jogadores ({lobby.length}/6)</h3>
               <ul className="players">
@@ -412,9 +423,12 @@ export default function App() {
               🛡️ Modo Invencível: <b>{invincible ? 'LIGADO' : 'desligado'}</b>
               <span className="tiny"> {invincible ? '(o MatLouz não te pega · Q Kamehameha · T Super Saiyajin)' : ''}</span>
             </button>
+            <p className="tiny">
+              Aqui ninguém escapa sozinho: os totens só saem com duas pessoas segurando E juntas, e a porta só abre com todos os vivos reunidos nela.
+            </p>
             {isHost ? (
-              <button className="big danger" onClick={hostStart}>
-                Começar partida
+              <button className="big danger" disabled={lobby.length < MIN_COOP_PLAYERS} onClick={() => hostStart()}>
+                {lobby.length < MIN_COOP_PLAYERS ? 'Esperando mais um jogador…' : 'Começar partida'}
               </button>
             ) : (
               <p className="waiting">Aguardando o host começar…</p>
@@ -424,12 +438,13 @@ export default function App() {
         </div>
       )}
 
-      {screen === 'playing' && hud && <Hud hud={hud} />}
+      {screen === 'playing' && hud && (hud.flash ? <FlashbackHud f={hud.flash} /> : hud.intro === null ? <Hud hud={hud} /> : <IntroBars caption={hud.intro} />)}
 
-      {screen === 'playing' && hud && !locked && !hud.spectating && hud.players.find((p) => p.isLocal)?.status === 0 && (
+      {screen === 'playing' && hud && !locked && (hud.paused || (hud.intro === null && !hud.flash)) && !hud.spectating && hud.players.find((p) => p.isLocal)?.status === 0 && (
         <div className="click-overlay" onClick={() => gameRef.current?.lock()}>
           <div>
-            <h2>{hud.paused ? 'PAUSADO' : 'CLIQUE PARA JOGAR'}</h2>
+            <h2>{hud.paused && hud.elapsed > 0 ? 'PAUSADO' : 'CLIQUE PARA JOGAR'}</h2>
+            {hud.symbols > 0 && <Diary pages={hud.symbols} />}
             <p>Clique para controlar a câmera com o mouse</p>
             <p className="controls">
               <b>WASD</b> andar · <b>Shift</b> correr · <b>F</b> lanterna · <b>E</b> coletar/reviver
@@ -443,7 +458,8 @@ export default function App() {
 
       {screen === 'result' && result && (
         <div className={`screen center result ${result.win ? 'win' : 'lose'}`}>
-          <h1 className="title">{result.win ? 'VOCÊ ESCAPOU!' : 'O MATLOUZ TE PEGOU'}</h1>
+          <h1 className="title">{end.title}</h1>
+          <p className="ending">{end.text}</p>
           {!result.win && assets && <ResultImage canvas={assets.resultCanvas} />}
           <p className="big-stat">Tempo: {fmtTime(result.time)}</p>
           <p>
@@ -451,7 +467,7 @@ export default function App() {
           </p>
           {result.caught.length > 0 && (
             <p>
-              <b>Pegos pelo MatLouz:</b> {result.caught.join(', ')}
+              <b>{result.win ? 'Ficaram para trás' : 'Pegos pelo MatLouz'}:</b> {result.caught.join(', ')}
             </p>
           )}
           <div className="row">
@@ -493,6 +509,11 @@ function Hud({ hud }: { hud: HudState }) {
           </b>
         </div>
         <div className="timer">⏱ {fmtTime(hud.elapsed)}</div>
+        {hud.gather && (
+          <div className="door-open">
+            🚪 REÚNAM TODOS NA PORTA ({hud.gather.here}/{hud.gather.total})
+          </div>
+        )}
         {hud.doorOpen && <div className="door-open">🚪 PORTA DE SAÍDA ABERTA!</div>}
         {hud.invincible && <div className="invincible">🛡️ INVENCÍVEL</div>}
       </div>
@@ -537,11 +558,80 @@ function Hud({ hud }: { hud: HudState }) {
         </div>
       )}
       {hud.message && <div className="message">{hud.message}</div>}
+      {hud.clue && (
+        <div className={`clue ${hud.clue.kind}`}>
+          {hud.clue.image ? <img src={hud.clue.image} alt={hud.clue.text} /> : <p>{hud.clue.text}</p>}
+          <span>[E] fechar</span>
+        </div>
+      )}
+      {hud.diaryPage && (
+        <div className="diary-page" key={hud.diaryPage}>
+          <b>Diário do MatLouz ({hud.diaryPage}/6)</b>
+          {DIARY[hud.diaryPage - 1]}
+        </div>
+      )}
       {hud.spectating && (
         <div className="spectate">
           Você foi pego! Assistindo <b>{hud.spectating}</b> · clique/Espaço troca · um aliado pode te reviver segurando E
         </div>
       )}
+    </div>
+  );
+}
+
+function FlashbackHud({ f }: { f: NonNullable<HudState['flash']> }) {
+  if (f.card)
+    return (
+      <div className="flash-card">
+        <h2 key={f.card}>{f.card}</h2>
+      </div>
+    );
+  return (
+    <>
+      <div className="flash-vignette" />
+      <div className="flash-hint">
+        {f.hint}
+        {f.progress !== null && (
+          <div className="bar small">
+            <div className="fill stamina" style={{ width: `${f.progress * 100}%` }} />
+          </div>
+        )}
+      </div>
+      <IntroBars caption={f.caption} />
+    </>
+  );
+}
+
+function IntroBars({ caption }: { caption: string }) {
+  return (
+    <div className="intro-bars">
+      <div />
+      <div>
+        <p key={caption}>{caption}</p>
+        <span>Espaço para pular</span>
+      </div>
+    </div>
+  );
+}
+
+function Prologue() {
+  return (
+    <div className="prologue">
+      {PROLOGUE.map((p) => (
+        <p key={p}>{p}</p>
+      ))}
+      <p className="objective">{OBJECTIVE}</p>
+    </div>
+  );
+}
+
+function Diary({ pages }: { pages: number }) {
+  return (
+    <div className="prologue">
+      <p className="objective">Diário do MatLouz ({pages}/6)</p>
+      {DIARY.slice(0, pages).map((p) => (
+        <p key={p}>{p}</p>
+      ))}
     </div>
   );
 }
